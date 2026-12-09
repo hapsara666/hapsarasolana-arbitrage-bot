@@ -1,27 +1,50 @@
-# Offline Solana arbitrage simulation
+# Solana arbitrage simulation and read-only pool discovery
 
-This is a standalone offline estimator, not a live arbitrage bot.
+This repository branch contains an offline swap estimator and a separate read-only new-pool discovery script. It is not an executable trading bot.
 
 ## Safety
-- SIMULATION_ONLY = true
-- MAINNET_EXECUTION_ENABLED = false
-- LIVE_RPC_ENABLED = false
-- No Solana SDK, RPC client, wallet, private key, transaction builder, signer, or sender.
-- Sample pool data is synthetic. Results are estimates, not executable quotes or guaranteed profit.
+- The estimator uses synthetic sample data only.
+- The pool scanner makes read-only HTTPS requests to GeckoTerminal's public API.
+- No Solana RPC client, wallet, private key, transaction builder, signer, or sender is included in these Python tools.
+- No swaps or withdrawals are sent.
+- Price differences from the scanner are watchlist indicators, not executable arbitrage quotes or guaranteed profit.
 
 ## Requested filters
 - Minimum pool TVL: $250
 - Pool age: 0–5 minutes
-- Example DEX labels: Raydium, Orca, Meteora
-- Sample route: USDC → SOL → USDC across two synthetic pools
-- Net estimate subtracts network and priority fee estimates.
+- DEXs: Raydium, Orca, Meteora
+- The offline estimator's sample route is USDC → SOL → USDC across two synthetic pools.
+- The estimator subtracts estimated network and priority fee costs.
 
-## Run in UserLAnd / Linux
-From repository root:
+## Install / run in UserLAnd or Linux
+From the repository root:
 ```sh
 cd simulation
 python3 -m unittest discover -s tests -v
 python3 solana_arb_sim.py
 ```
 
-This version does not discover live pools or connect to Solana. DEX adapters, live pool discovery, and on-chain quote validation are separate future work and must be audited before any live use.
+## Read-only new-pool scanner
+The scanner uses GeckoTerminal's public Solana `new_pools` endpoint. It filters indexed pools by DEX, reported USD reserve, and pool creation time:
+```sh
+cd ~/hapsarasolana-arbitrage-bot/simulation
+python3 -m unittest discover -s tests -v
+python3 new_pool_scanner.py --once
+```
+
+To keep scanning, run:
+```sh
+python3 new_pool_scanner.py
+```
+Stop it with `Ctrl+C`. The default polling interval is 65 seconds to respect public API caching/rate limits. Do not set it below 60 seconds.
+
+### Scanner limitations
+- GeckoTerminal is a third-party indexer; its public API is cached (documented as about one minute) and may not show every pool immediately or at all.
+- The endpoint is paginated and this starter scanner reads page 1 only, so it can miss pools during very high launch activity.
+- Reported reserve USD and pool age are indexer data, not independently verified on-chain balances.
+- Cross-DEX price spread is only a watchlist signal. It does not account for route-specific swap fees, slippage, liquidity depth at the requested trade size, priority fees, or atomic execution risk.
+- No trade, withdrawal, wallet connection, or Telegram notification is implemented.
+- Do not use these signals to place trades. On-chain pool decoding and fresh executable quotes would need a separate audit and simulation.
+
+## API reference
+GeckoTerminal API v2 documentation: https://api.geckoterminal.com/docs/index.html
