@@ -106,34 +106,49 @@ def handle_notification(message: dict[str, Any], program_name: str,
     }
 
 
-async def watch_program(ws_url: str, program_name: str, program_id: str,
-                        show_all: bool = False) -> None:
-    """Subscribe to one program's logs and reconnect after disconnects."""
-    request_id = 1
+async def watch_programs(ws_url: str, programs: dict[str, str],
+                         show_all: bool = False) -> None:
+    """Subscribe to all selected programs over one WebSocket connection."""
     while True:
         try:
             async with websockets.connect(
                 ws_url, ping_interval=20, ping_timeout=20, close_timeout=10,
                 max_size=2**20,
             ) as ws:
-                request = {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "method": "logsSubscribe",
-                    "params": [
-                        {"mentions": [program_id]},
-                        {"commitment": "processed"},
-                    ],
-                }
-                await ws.send(json.dumps(request))
-                ack = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
-                if "error" in ack:
-                    raise RuntimeError(f"Subscription rejected: {ack['error']}")
-                print(f"SUBSCRIBED {program_name} | subscription={ack.get('result')}")
+                subscription_names: dict[int, str] = {}
+                for request_id, (program_name, program_id) in enumerate(programs.items(), start=1):
+                    request = {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "method": "logsSubscribe",
+                        "params": [
+                            {"mentions": [program_id]},
+                            {"commitment": "processed"},
+                        ],
+                    }
+                    await ws.send(json.dumps(request))
+                    ack = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+                    if "error" in ack:
+                        print(f"SUBSCRIPTION ERROR {program_name}: {ack['error']}")
+                        continue
+                    subscription_id = ack.get("result")
+                    if isinstance(subscription_id, int):
+                        subscription_names[subscription_id] = program_name
+                        print(f"SUBSCRIBED {program_name} | subscription={subscription_id}")
+                if not subscription_names:
+                    raise RuntimeError("No program subscriptions were accepted")
+                print(
+                    f"Active subscriptions: {len(subscription_names)}/{len(programs)} "
+                    "| one WebSocket connection"
+                )
                 seen: set[str] = set()
                 while True:
-                    raw = await ws.recv()
-                    message = json.loads(raw)
+                    message = json.loads(await ws.recv())
+                    params = message.get("params") or {}
+                    subscription_id = params.get("subscription")
+                    program_name = subscription_names.get(subscription_id)
+                    if program_name is None:
+                        continue
                     notice = handle_notification(message, program_name, show_all)
                     if notice is None:
                         continue
@@ -154,7 +169,7 @@ async def watch_program(ws_url: str, program_name: str, program_id: str,
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            print(f"WS ERROR {program_name}: {exc}; reconnecting in 5s")
+            print(f"WS ERROR: {exc}; reconnecting all subscriptions in 5s")
             await asyncio.sleep(5)
 
 
@@ -169,16 +184,7 @@ async def run(programs: dict[str, str], show_all: bool) -> None:
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
     print("Event-driven subscriptions; this is not a 10-second polling loop.")
     print("Candidate logs require later transaction decoding and TVL/age verification.")
-    tasks = [
-        asyncio.create_task(watch_program(ws_url, name, program_id, show_all))
-        for name, program_id in programs.items()
-    ]
-    try:
-        await asyncio.gather(*tasks)
-    finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+    await watch_programs(ws_url, programs, show_all)
 
 
 def main() -> None:
