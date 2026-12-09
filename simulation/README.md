@@ -10,7 +10,7 @@ This repository branch contains an offline swap estimator and a separate read-on
 - Price differences from the scanner are watchlist indicators, not executable arbitrage quotes or guaranteed profit.
 
 ## Requested filters
-- Minimum pool TVL: $250
+- Minimum pool TVL: $200
 - Pool age: 0–5 minutes
 - DEXs: Raydium, Orca, Meteora
 - The offline estimator's sample route is USDC → SOL → USDC across two synthetic pools.
