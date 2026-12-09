@@ -48,3 +48,38 @@ Stop it with `Ctrl+C`. The default polling interval is 65 seconds to respect pub
 
 ## API reference
 GeckoTerminal API v2 documentation: https://api.geckoterminal.com/docs/index.html
+
+
+## Solana RPC WebSocket watcher (event-driven, read-only)
+
+This is an additional early-stage watcher. It subscribes to transaction logs for common mainnet program IDs used by Raydium, Orca Whirlpools, and Meteora. It reports log messages whose text resembles pool initialization:
+```sh
+cd ~/hapsarasolana-arbitrage-bot/simulation
+python3 -m pip install -r requirements-websocket.txt
+python3 -m unittest discover -s tests -v
+```
+
+Configure the WebSocket endpoint in your shell (use the WSS endpoint supplied by your Solana RPC provider; do not put credentials in source files):
+```sh
+export SOLANA_WS_URL='wss://YOUR_PROVIDER_ENDPOINT'
+python3 solana_rpc_websocket.py
+```
+
+Stop with `Ctrl+C`. The watcher is event-driven: it prints when subscribed transactions arrive, rather than polling every 10 seconds. A public RPC endpoint may impose connection/subscription limits; a provider plan with WebSocket support is recommended.
+
+Optional: print all transactions logged by the watched programs (can be very noisy):
+```sh
+python3 solana_rpc_websocket.py --all-events
+```
+
+Optional: override the program list using comma-separated `NAME=PROGRAM_ID` entries:
+```sh
+python3 solana_rpc_websocket.py --programs 'Raydium CPMM=PROGRAM_ID,Orca=PROGRAM_ID'
+```
+
+### Important WebSocket limitations
+- This first WebSocket phase watches program logs and flags likely pool-creation transactions using log-text hints. It does **not** yet decode each DEX's instruction/account layout or reliably extract the pool address.
+- A log notification alone does not provide trustworthy pool TVL, token mint metadata, or pool age. The $200 TVL and 0–5 minute filters are therefore **not yet enforced by this WebSocket watcher**. Candidate transactions need a separate transaction/account decoder and on-chain balance checks before they can be filtered.
+- DEX program IDs and log formats can evolve. Verify IDs against the protocol's official documentation before changing them.
+- WebSocket subscriptions are near-real-time event notifications, not a guarantee that every new pool is captured. Provider retention, commitment level, reconnect gaps, rate limits, and protocol coverage matter.
+- This watcher never signs or sends a transaction, never accesses a wallet, and never performs withdrawals.
