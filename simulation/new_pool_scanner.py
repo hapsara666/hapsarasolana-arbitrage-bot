@@ -23,7 +23,7 @@ API_HEADERS = {
     "User-Agent": "solana-arbitrage-simulation-scanner/1.0",
 }
 SUPPORTED_DEXES = ("raydium", "orca", "meteora")
-MIN_TVL_USD = 250.0
+MIN_TVL_USD = 200.0
 MAX_AGE_SECONDS = 5 * 60
 DEFAULT_INTERVAL_SECONDS = 65  # Public API data is cached and rate-limited.
 
