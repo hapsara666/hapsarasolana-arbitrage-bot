@@ -14,6 +14,13 @@ class SolanaRpcWebSocketTests(unittest.TestCase):
         self.assertIn("raydium", names)
         self.assertIn("orca", names)
         self.assertIn("meteora", names)
+        self.assertIn("raydium stable amm", names)
+        self.assertIn("raydium launchlab", names)
+        self.assertIn("meteora dbc", names)
+        self.assertIn("meteora damm v2", names)
+        self.assertIn("pumpswap", names)
+        self.assertIn("phoenix", names)
+        self.assertIn("openbook", names)
 
     def test_detects_pool_creation_log_hints(self):
         self.assertTrue(is_pool_creation_candidate(["Program log: Instruction: InitializePool"]))
