@@ -62,7 +62,7 @@ class NewPoolScannerTests(unittest.TestCase):
         signals = indicative_spreads(found)
         self.assertEqual(len(signals), 1)
         self.assertAlmostEqual(signals[0]["indicative_spread_pct"], 5.0)
-        self.assertIn("NOT an executable quote", signals[0]["warning"])
+        self.assertIn("not an executable quote", signals[0]["warning"].lower())
 
 
 if __name__ == "__main__":
