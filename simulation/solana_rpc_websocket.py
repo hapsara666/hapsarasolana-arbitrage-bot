@@ -13,13 +13,8 @@ import os
 import time
 from typing import Any
 
-try:
-    import websockets
-except ImportError as exc:  # pragma: no cover - exercised by CLI, not unit tests
-    raise SystemExit(
-        "Missing dependency. Install with: "
-        "python3 -m pip install -r requirements-websocket.txt"
-    ) from exc
+# Import the optional runtime dependency only when opening the live connection.
+# Unit tests for parsing/filtering can run without installing websockets.
 
 
 # Mainnet program IDs. These are watch targets, not proof that a log creates a pool.
@@ -109,6 +104,14 @@ def handle_notification(message: dict[str, Any], program_name: str,
 async def watch_programs(ws_url: str, programs: dict[str, str],
                          show_all: bool = False) -> None:
     """Subscribe to all selected programs over one WebSocket connection."""
+    try:
+        import websockets
+    except ImportError as exc:
+        raise SystemExit(
+            "Missing dependency. Install with: "
+            "python3 -m pip install -r requirements-websocket.txt"
+        ) from exc
+
     while True:
         try:
             async with websockets.connect(
