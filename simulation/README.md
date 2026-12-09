@@ -52,7 +52,7 @@ GeckoTerminal API v2 documentation: https://api.geckoterminal.com/docs/index.htm
 
 ## Solana RPC WebSocket watcher (event-driven, read-only)
 
-This is an additional early-stage watcher. It subscribes to transaction logs for common mainnet program IDs used by Raydium, Orca Whirlpools, and Meteora. It reports log messages whose text resembles pool initialization:
+This is an additional early-stage watcher. Its default watchlist covers multiple Raydium pool types (AMM v4, CPMM/standard AMM, CLMM, Stable AMM and LaunchLab), Orca (Whirlpools and legacy Token Swap), Meteora (DLMM, DBC and DAMM v2), plus Pump.fun, PumpSwap, Phoenix, OpenBook v2 and Lifinity v1/v2. It reports log messages whose text resembles pool initialization:
 ```sh
 cd ~/hapsarasolana-arbitrage-bot/simulation
 python3 -m pip install -r requirements-websocket.txt
@@ -80,6 +80,6 @@ python3 solana_rpc_websocket.py --programs 'Raydium CPMM=PROGRAM_ID,Orca=PROGRAM
 ### Important WebSocket limitations
 - This first WebSocket phase watches program logs and flags likely pool-creation transactions using log-text hints. It does **not** yet decode each DEX's instruction/account layout or reliably extract the pool address.
 - A log notification alone does not provide trustworthy pool TVL, token mint metadata, or pool age. The $200 TVL and 0–5 minute filters are therefore **not yet enforced by this WebSocket watcher**. Candidate transactions need a separate transaction/account decoder and on-chain balance checks before they can be filtered.
-- DEX program IDs and log formats can evolve. Verify IDs against the protocol's official documentation before changing them.
+- The watchlist includes pool programs and launch/bonding-curve programs; not every watched program represents a conventional AMM pool. Program IDs and log formats can evolve. Verify IDs against protocol documentation before changing them.
 - WebSocket subscriptions are near-real-time event notifications, not a guarantee that every new pool is captured. Provider retention, commitment level, reconnect gaps, rate limits, and protocol coverage matter.
 - This watcher never signs or sends a transaction, never accesses a wallet, and never performs withdrawals.
