@@ -24,12 +24,26 @@ except ImportError as exc:  # pragma: no cover - exercised by CLI, not unit test
 
 # Mainnet program IDs. These are watch targets, not proof that a log creates a pool.
 DEFAULT_PROGRAMS = {
+    # Raydium pool and launch protocols
     "Raydium AMM v4": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
-    "Raydium CPMM": "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
+    "Raydium CPMM (standard AMM)": "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C",
     "Raydium CLMM": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+    "Raydium Stable AMM": "5quBtoiQqxF9Jv6KYKctB59NT3gtJD2Y65kdnB1Uev3h",
+    "Raydium LaunchLab": "LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj",
+    # Orca
     "Orca Whirlpools": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+    "Orca legacy Token Swap": "9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP",
+    # Meteora pool and launch protocols
     "Meteora DLMM": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
-    "Meteora DAMM v2": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+    "Meteora DBC": "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN",
+    "Meteora DAMM v2": "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB",
+    # Other established Solana liquidity venues and launch pools
+    "Pump.fun bonding curve": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+    "PumpSwap AMM": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+    "Phoenix": "PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY",
+    "OpenBook v2": "opnb2LAfJYbRMAHHvqjCwQxanZn7ReEHp1k81EohpZb",
+    "Lifinity v1": "EewxydAPCCVuNEyrVN68PuSYdQ7wKn27V9Gjeoi8dy3S",
+    "Lifinity v2": "2wT8Yq49kHgDzXuPxZSaeLaH1qbmGXtEyPy64bL7aD3c",
 }
 
 POOL_EVENT_HINTS = (
@@ -171,7 +185,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Read-only Solana DEX log WebSocket watcher")
     parser.add_argument(
         "--programs",
-        help="Optional comma-separated NAME=PROGRAM_ID overrides; defaults cover common Raydium, Orca and Meteora programs",
+        help="Optional comma-separated NAME=PROGRAM_ID overrides; defaults cover multiple Raydium, Orca, Meteora and other Solana DEX programs",
     )
     parser.add_argument(
         "--all-events",
