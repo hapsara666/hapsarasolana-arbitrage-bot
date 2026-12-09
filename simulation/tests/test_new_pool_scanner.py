@@ -45,7 +45,7 @@ class NewPoolScannerTests(unittest.TestCase):
         self.assertEqual(result.base_mint, "MINT_A")
 
     def test_filters_tvl_and_age(self):
-        low_tvl = pool("POOL_LOW", "meteora", 249.99, "2026-12-10T00:00:00Z", 1)
+        low_tvl = pool("POOL_LOW", "meteora", 199.99, "2026-12-10T00:00:00Z", 1)
         old = pool("POOL_OLD", "raydium", 900, "2026-12-09T23:54:59Z", 1)
         future = pool("POOL_FUTURE", "orca", 900, "2026-12-10T00:00:10Z", 1)
         result = eligible_pools(
