@@ -93,10 +93,10 @@ def make_mint(decimals=6, initialized=True):
     return bytes(b)
 
 
-def make_token_account(mint, amount=123456, state=1):
+def make_token_account(mint, amount=123456, state=1, authority=key32(99)):
     b = bytearray(165)
     b[0:32] = mint
-    b[32:64] = key32(99)
+    b[32:64] = authority
     struct.pack_into("<Q", b, 64, amount)
     struct.pack_into("<I", b, 72, 0)
     b[108] = state
@@ -114,6 +114,29 @@ def addr(raw):
         n, rem = divmod(n, 58)
         chars = alphabet[rem] + chars
     return "1" * (len(raw) - len(raw.lstrip(b"\x00"))) + (chars or "1")
+
+
+def canonical_pool_fixture():
+    raw = bytearray(make_pool())
+    program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
+    pool_data = decode_whirlpool_account(bytes(raw))
+    seeds = (
+        b"whirlpool",
+        key32(9),
+        key32(1),
+        key32(3),
+        (pool_data["fee_tier_index_seed"]).to_bytes(2, "little"),
+    )
+    for bump in range(255, -1, -1):
+        try:
+            derived = _create_program_address(
+                seeds + (bytes((bump,)),), program_id
+            )
+            raw[40] = bump
+            return addr(derived), bytes(raw), derived
+        except ValueError:
+            continue
+    raise AssertionError("Could not derive test Whirlpool PDA")
 
 
 class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
@@ -246,19 +269,19 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
             )
 
     def test_snapshot_validates_vault_mints_and_balances(self):
-        pool = addr(key32(7))
+        pool, pool_raw, pool_key = canonical_pool_fixture()
         tick = addr(key32(8))
         mint_a = addr(key32(1))
         mint_b = addr(key32(3))
         vault_a = addr(key32(2))
         vault_b = addr(key32(4))
         snap = {"context_slot": 500, "accounts": [
-            {"address": pool, "exists": True, "account": account(make_pool())},
-            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": tick, "exists": True, "account": account(make_tick_array(pool_key))},
             {"address": mint_a, "exists": True, "account": account(make_mint(6), SPL_TOKEN_PROGRAM_ID)},
             {"address": mint_b, "exists": True, "account": account(make_mint(9), SPL_TOKEN_PROGRAM_ID)},
-            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(1), 111), SPL_TOKEN_PROGRAM_ID)},
-            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3), 222), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(1), 111, authority=pool_key), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3), 222, authority=pool_key), SPL_TOKEN_PROGRAM_ID)},
         ]}
         result = decode_orca_snapshot(
             snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b,
@@ -269,15 +292,15 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         self.assertFalse(result["quote_eligible"])
 
     def test_snapshot_rejects_vault_mint_mismatch(self):
-        pool = addr(key32(7))
+        pool, pool_raw, pool_key = canonical_pool_fixture()
         tick = addr(key32(8))
         vault_a = addr(key32(2))
         vault_b = addr(key32(4))
         snap = {"context_slot": 500, "accounts": [
-            {"address": pool, "exists": True, "account": account(make_pool())},
-            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
-            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(3)), SPL_TOKEN_PROGRAM_ID)},
-            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3)), SPL_TOKEN_PROGRAM_ID)},
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": tick, "exists": True, "account": account(make_tick_array(pool_key))},
+            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(3), authority=pool_key), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3), authority=pool_key), SPL_TOKEN_PROGRAM_ID)},
         ]}
         with self.assertRaisesRegex(ValueError, "Vault A mint"):
             decode_orca_snapshot(snap, pool, [tick], validate_vaults=True)
