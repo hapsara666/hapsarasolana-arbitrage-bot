@@ -165,24 +165,24 @@ def fetch_raydium_pools(
             time.sleep(request_interval)
         payload = _get_json(url, timeout)
         for item in _extract_raydium_records(payload):
-        mint_a, mint_b = item.get("mintA"), item.get("mintB")
-        oriented = _orient_pair(
-            _token_field(mint_a, "address"), _token_field(mint_a, "symbol"),
-            _token_field(mint_b, "address"), _token_field(mint_b, "symbol"),
-            quote_mint,
-        )
-        if not oriented:
-            continue
-        base_mint, base_symbol, actual_quote_mint, quote_symbol = oriented
-        pool = _as_pool(
-            dex="Raydium", dex_id="raydium",
-            address=str(item.get("id") or item.get("poolId") or ""),
-            pair=f"{base_symbol}/{quote_symbol}",
-            base_mint=base_mint, base_symbol=base_symbol,
-            quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
-            tvl=item.get("tvl"), created_at=item.get("openTime"),
-            price=None, now=now,
-        )
+            mint_a, mint_b = item.get("mintA"), item.get("mintB")
+            oriented = _orient_pair(
+                _token_field(mint_a, "address"), _token_field(mint_a, "symbol"),
+                _token_field(mint_b, "address"), _token_field(mint_b, "symbol"),
+                quote_mint,
+            )
+            if not oriented:
+                continue
+            base_mint, base_symbol, actual_quote_mint, quote_symbol = oriented
+            pool = _as_pool(
+                dex="Raydium", dex_id="raydium",
+                address=str(item.get("id") or item.get("poolId") or ""),
+                pair=f"{base_symbol}/{quote_symbol}",
+                base_mint=base_mint, base_symbol=base_symbol,
+                quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
+                tvl=item.get("tvl"), created_at=item.get("openTime"),
+                price=None, now=now,
+            )
             if pool:
                 pools.append(pool)
     return list({pool.address: pool for pool in pools}.values())
