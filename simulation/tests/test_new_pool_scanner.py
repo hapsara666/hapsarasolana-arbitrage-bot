@@ -72,12 +72,12 @@ class NewPoolScannerTests(unittest.TestCase):
                 return json.dumps(self.payload).encode("utf-8")
         first = {"data": [{"id": "solana_POOL_A", "type": "pool", "attributes": {"address": "POOL_A"}}],
                  "included": [{"id": "raydium", "type": "dex", "attributes": {"name": "Raydium"}}]}
-        second = {"data": [{"id": "solana_POOL_A", "type": "pool", "attributes": {"address": "POOL_A_NEW"}},
+        second = {"data": [{"id": "solana_POOL_A", "type": "pool", "attributes": {"address": "POOL_A"}},
                            {"id": "solana_POOL_B", "type": "pool", "attributes": {"address": "POOL_B"}}],
                   "included": [{"id": "raydium", "type": "dex", "attributes": {"name": "Raydium"}}]}
         mocked_urlopen.side_effect = [Response(first), Response(second)]
         result = fetch_new_pools(max_pages=2)
-        self.assertEqual([item["attributes"]["address"] for item in result["data"]], ["POOL_A", "POOL_A_NEW", "POOL_B"])
+        self.assertEqual([item["attributes"]["address"] for item in result["data"]], ["POOL_A", "POOL_B"])
         self.assertEqual(len(result["included"]), 1)
         self.assertEqual(result["pages_fetched"], 2)
 
