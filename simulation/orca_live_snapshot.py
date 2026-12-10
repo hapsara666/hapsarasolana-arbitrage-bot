@@ -35,7 +35,7 @@ def _base58_encode_32(raw: bytes) -> str:
     while number:
         number, remainder = divmod(number, 58)
         encoded = alphabet[remainder] + encoded
-    leading = len(raw) - len(raw.lstrip(b"\\x00"))
+    leading = len(raw) - len(raw.lstrip(bytes((0,))))
     return "1" * leading + encoded
 
 
