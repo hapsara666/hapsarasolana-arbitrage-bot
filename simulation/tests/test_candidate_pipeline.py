@@ -1,0 +1,24 @@
+import unittest
+from unittest.mock import patch
+from candidate_pipeline import analyze_candidate
+
+class CandidatePipelineTests(unittest.TestCase):
+    @patch("candidate_pipeline._recent_pool_payload")
+    @patch("candidate_pipeline.get_decoded_transaction")
+    def test_requires_exact_pool_account_match(self, decoded, payload):
+        decoded.return_value={"account_keys":["POOL1"],"token_mints":["MINT1"],"program_ids":[]}
+        payload.return_value={"data":[{"id":"solana_POOL1","type":"pool","attributes":{"address":"POOL1","name":"A / USDC","reserve_in_usd":"250","pool_created_at":"2026-12-10T00:00:00Z","base_token_price_usd":"1"},"relationships":{"dex":{"data":{"id":"raydium"}},"base_token":{"data":{"id":"solana_A"}},"quote_token":{"data":{"id":"solana_USDC"}}}}],"included":[{"id":"raydium","type":"dex","attributes":{"name":"Raydium"}},{"id":"solana_A","type":"token","attributes":{"address":"A","symbol":"A"}},{"id":"solana_USDC","type":"token","attributes":{"address":"USDC","symbol":"USDC"}}]}
+        with patch("candidate_pipeline.eligible_pools") as eligible:
+            from new_pool_scanner import DiscoveredPool
+            eligible.return_value=[DiscoveredPool("Raydium","raydium","POOL1","A / USDC","A","A","USDC",250,60,1)]
+            with patch("candidate_pipeline.time") as mocked_time:
+                mocked_time.monotonic.return_value=0
+                result=analyze_candidate("sig")
+        self.assertEqual(result["status"],"INDEXER_FILTER_PASS")
+        self.assertTrue(result["matches"][0]["indexer_filters_pass"])
+    @patch("candidate_pipeline._recent_pool_payload",return_value={"data":[],"included":[]})
+    @patch("candidate_pipeline.get_decoded_transaction",return_value={"account_keys":["SOME_ACCOUNT"],"token_mints":["MINT1"],"program_ids":[]})
+    def test_does_not_match_by_token_mint_alone(self, decoded, payload):
+        result=analyze_candidate("sig")
+        self.assertEqual(result["status"],"DECODED_NOT_MATCHED")
+if __name__=="__main__": unittest.main()
