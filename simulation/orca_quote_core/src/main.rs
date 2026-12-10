@@ -63,8 +63,8 @@ struct QuoteInput {
 }
 
 fn run(input: Input) -> Result<serde_json::Value, String> {
-    if input.simulation_only == Some(false) {
-        return Err("Only simulation_only=true is accepted".into());
+    if input.simulation_only != Some(true) {
+        return Err("simulation_only=true must be explicitly provided".into());
     }
     if input.transfer_fee_a.is_some() || input.transfer_fee_b.is_some() {
         return Err("Token transfer-fee extensions are not supported by this bridge".into());
@@ -173,5 +173,131 @@ fn main() {
         Ok(Ok(value)) => println!("{}", value),
         Ok(Err(error)) => { println!("{}", serde_json::json!({"status":"QUOTE_REJECTED","error":error,"simulation_only":true,"transactions_sent":false})); std::process::exit(1); },
         Err(_) => { println!("{}", serde_json::json!({"status":"QUOTE_REJECTED","error":"Core quote panicked; input rejected","simulation_only":true,"transactions_sent":false})); std::process::exit(1); }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base_input() -> serde_json::Value {
+        let rewards = (0..3).map(|_| serde_json::json!({
+            "emissions_per_second_x64": 0,
+            "growth_global_x64": 0
+        })).collect::<Vec<_>>();
+        let ticks = (0..88).map(|_| serde_json::json!({
+            "initialized": false,
+            "liquidity_net": 0,
+            "liquidity_gross": 0,
+            "fee_growth_outside_a": 0,
+            "fee_growth_outside_b": 0,
+            "reward_growths_outside": [0, 0, 0]
+        })).collect::<Vec<_>>();
+        serde_json::json!({
+            "simulation_only": true,
+            "pool": {
+                "fee_tier_index_seed": 1,
+                "tick_spacing": 1,
+                "fee_rate": 300,
+                "protocol_fee_rate": 100,
+                "liquidity": 1,
+                "sqrt_price": 1,
+                "tick_current_index": 0,
+                "fee_growth_global_a": 0,
+                "fee_growth_global_b": 0,
+                "reward_last_updated_timestamp": 0,
+                "reward_infos": rewards
+            },
+            "tick_arrays": [{
+                "start_tick_index": 0,
+                "ticks": ticks
+            }],
+            "oracle": null,
+            "quote": {
+                "token_in_raw": 1,
+                "specified_token_a": true,
+                "slippage_tolerance_bps": 50,
+                "timestamp_unix": 1
+            },
+            "transfer_fee_a": null,
+            "transfer_fee_b": null
+        })
+    }
+
+    fn run_value(value: serde_json::Value) -> Result<serde_json::Value, String> {
+        let input: Input = serde_json::from_value(value)
+            .map_err(|e| format!("input parse failed: {e}"))?;
+        run(input)
+    }
+
+    #[test]
+    fn rejects_when_simulation_flag_is_missing() {
+        let mut value = base_input();
+        value.as_object_mut().unwrap().remove("simulation_only");
+        assert!(run_value(value).unwrap_err().contains("simulation_only=true"));
+    }
+
+    #[test]
+    fn rejects_when_simulation_flag_is_false() {
+        let mut value = base_input();
+        value["simulation_only"] = serde_json::json!(false);
+        assert!(run_value(value).unwrap_err().contains("simulation_only=true"));
+    }
+
+    #[test]
+    fn rejects_transfer_fee_extensions() {
+        let mut value = base_input();
+        value["transfer_fee_a"] = serde_json::json!({"fee_bps": 100, "max_fee": 10});
+        assert!(run_value(value).unwrap_err().contains("transfer-fee"));
+    }
+
+    #[test]
+    fn rejects_empty_tick_array_list() {
+        let mut value = base_input();
+        value["tick_arrays"] = serde_json::json!([]);
+        assert!(run_value(value).unwrap_err().contains("tick arrays"));
+    }
+
+    #[test]
+    fn rejects_wrong_reward_entry_count() {
+        let mut value = base_input();
+        value["pool"]["reward_infos"] = serde_json::json!([]);
+        assert!(run_value(value).unwrap_err().contains("three reward"));
+    }
+
+    #[test]
+    fn rejects_zero_input_amount() {
+        let mut value = base_input();
+        value["quote"]["token_in_raw"] = serde_json::json!(0);
+        assert!(run_value(value).unwrap_err().contains("positive"));
+    }
+
+    #[test]
+    fn rejects_slippage_above_ten_thousand_bps() {
+        let mut value = base_input();
+        value["quote"]["slippage_tolerance_bps"] = serde_json::json!(10_001);
+        assert!(run_value(value).unwrap_err().contains("slippage"));
+    }
+
+    #[test]
+    fn rejects_tick_array_with_wrong_tick_count() {
+        let mut value = base_input();
+        value["tick_arrays"][0]["ticks"] = serde_json::json!([]);
+        assert!(run_value(value).unwrap_err().contains("88 ticks"));
+    }
+
+    #[test]
+    fn rejects_tick_with_wrong_reward_growth_count() {
+        let mut value = base_input();
+        value["tick_arrays"][0]["ticks"][0]["reward_growths_outside"] = serde_json::json!([0, 0]);
+        assert!(run_value(value).unwrap_err().contains("three reward growth"));
+    }
+
+    #[test]
+    fn rejects_adaptive_fee_pool_without_oracle() {
+        let mut value = base_input();
+        value["pool"]["fee_tier_index_seed"] = serde_json::json!(2);
+        assert!(run_value(value).unwrap_err().contains("Oracle state"));
     }
 }
