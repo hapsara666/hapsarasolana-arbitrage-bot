@@ -14,6 +14,8 @@ from typing import Any, Iterable
 from solana_account_snapshot import account_from_snapshot
 
 ORCA_WHIRLPOOL_PROGRAM_ID = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
 WHIRLPOOL_DISCRIMINATOR = bytes((63, 149, 209, 12, 225, 128, 99, 9))
 FIXED_TICK_ARRAY_DISCRIMINATOR = bytes((69, 97, 189, 190, 110, 7, 66, 187))
 ORACLE_DISCRIMINATOR = bytes((139, 194, 131, 179, 140, 179, 229, 244))
@@ -159,6 +161,36 @@ def decode_oracle_account(data: bytes) -> dict[str, Any]:
         "adaptive_fee_variables_bytes_b64": _b64(data[82:126]),
     }
 
+def decode_classic_spl_mint_account(account: dict[str, Any]) -> dict[str, Any]:
+    """Decode only the fixed 82-byte classic SPL Token mint layout.
+
+    Token-2022 and extension-bearing accounts are rejected until all relevant
+    extension semantics are modeled by the quote adapter.
+    """
+    if not isinstance(account, dict):
+        raise ValueError("Mint account must be an object")
+    owner = account.get("owner")
+    if owner == TOKEN_2022_PROGRAM_ID:
+        raise ValueError("Token-2022 mint is unsupported until extensions are validated")
+    if owner != SPL_TOKEN_PROGRAM_ID:
+        raise ValueError("Mint account is not owned by the classic SPL Token program")
+    raw = _decode_account_data(account)
+    _need(raw, 82, "Classic SPL Token mint")
+    mint_authority_option = _u(raw, 0, "I")
+    freeze_authority_option = _u(raw, 46, "I")
+    if mint_authority_option not in (0, 1) or freeze_authority_option not in (0, 1):
+        raise ValueError("Mint contains an invalid COption authority tag")
+    if raw[45] != 1:
+        raise ValueError("Mint is not initialized")
+    return {
+        "supply_raw": _u(raw, 36, "Q"),
+        "decimals": raw[44],
+        "is_initialized": True,
+        "token_program": SPL_TOKEN_PROGRAM_ID,
+        "token_2022_extensions_supported": False,
+    }
+
+
 def _decode_account_data(account: dict[str, Any]) -> bytes:
     data = account.get("data")
     if not isinstance(data, list) or len(data) < 2 or data[1] != "base64":
@@ -174,6 +206,8 @@ def decode_orca_snapshot(
     pool_address: str,
     tick_array_addresses: Iterable[str],
     oracle_address: str | None = None,
+    mint_a_address: str | None = None,
+    mint_b_address: str | None = None,
 ) -> dict[str, Any]:
     """Decode and cross-link Orca accounts from one coherent RPC snapshot.
 
@@ -192,18 +226,39 @@ def decode_orca_snapshot(
         not isinstance(x, str) or not x for x in tick_addresses
     ):
         raise ValueError("Between one and six exact tick-array addresses are required")
-    addresses = (pool_address,) + tick_addresses + ((oracle_address,) if oracle_address else ())
+    if (mint_a_address is None) != (mint_b_address is None):
+        raise ValueError("Both Whirlpool token mint addresses must be supplied together")
+    mint_addresses = (mint_a_address, mint_b_address) if mint_a_address else ()
+    if any(not isinstance(x, str) or not x for x in mint_addresses):
+        raise ValueError("Exact Whirlpool token mint addresses are required")
+    addresses = ((pool_address,) + tick_addresses
+                 + ((oracle_address,) if oracle_address else ())
+                 + mint_addresses)
     if len(set(addresses)) != len(addresses):
         raise ValueError("Orca snapshot account addresses must be unique")
 
     accounts = []
-    for address in addresses:
+    orca_addresses = (pool_address,) + tick_addresses + ((oracle_address,) if oracle_address else ())
+    for address in orca_addresses:
         account = account_from_snapshot(snapshot, address)
         if account.get("owner") != ORCA_WHIRLPOOL_PROGRAM_ID:
             raise ValueError("Orca account owner program mismatch")
         accounts.append(account)
 
+    mint_accounts = []
+    for address in mint_addresses:
+        mint_account = account_from_snapshot(snapshot, address)
+        mint_accounts.append(decode_classic_spl_mint_account(mint_account))
+
     pool = decode_whirlpool_account(_decode_account_data(accounts[0]))
+    if mint_addresses:
+        expected_mints = (
+            pool["token_mint_a_bytes_b64"],
+            pool["token_mint_b_bytes_b64"],
+        )
+        supplied_mints = tuple(_key_from_address_bytes(x) for x in mint_addresses)
+        if supplied_mints != expected_mints:
+            raise ValueError("Supplied mint addresses do not match Whirlpool token mint order")
     tick_arrays = []
     for account in accounts[1:1 + len(tick_addresses)]:
         decoded = decode_fixed_tick_array_account(_decode_account_data(account))
@@ -245,6 +300,8 @@ def decode_orca_snapshot(
         "pool": pool,
         "tick_arrays": tick_arrays,
         "oracle": oracle,
+        "mint_a": mint_accounts[0] if mint_accounts else None,
+        "mint_b": mint_accounts[1] if mint_accounts else None,
         "quote_eligible": False,
         "quote_block_reason": "Official Orca core quote bridge is not integrated",
         "simulation_only": True,
