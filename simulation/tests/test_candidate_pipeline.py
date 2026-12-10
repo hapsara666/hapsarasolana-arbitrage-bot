@@ -158,6 +158,30 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertEqual(rpc.call_args.args[1][0], ["PUMP_BASE_VAULT", "PUMP_QUOTE_VAULT"])
 
     @patch("candidate_pipeline._rpc")
+    def test_meteora_dbc_candidate_reads_and_checks_both_vaults(self, rpc):
+        def token_account(mint, amount, decimals):
+            return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
+                "mint": mint,
+                "tokenAmount": {"amount": str(amount), "decimals": decimals},
+            }}}}
+        rpc.return_value = {"result": {"value": [
+            token_account("DBC_BASE", 2500000, 6),
+            token_account("USDC", 125000000, 6),
+        ]}}
+        decoded = {"meteora_dbc_pool_creations": [{
+            "pool_address": "DBC_POOL", "account_count_valid": True,
+            "vault_0": "DBC_BASE_VAULT", "vault_1": "DBC_QUOTE_VAULT",
+        }]}
+        pool = SimpleNamespace(
+            address="DBC_POOL", dex="Meteora DBC", base_mint="DBC_BASE",
+            quote_mint="USDC", base_price_usd=2.0, quote_price_usd=1.0,
+        )
+        result = _verify_match_onchain(decoded, pool, 200.0, 15.0)
+        self.assertEqual(result["status"], "ONCHAIN_VAULTS_VERIFIED")
+        self.assertEqual(result["estimated_tvl_usd"], "130")
+        self.assertEqual(rpc.call_args.args[1][0], ["DBC_BASE_VAULT", "DBC_QUOTE_VAULT"])
+
+    @patch("candidate_pipeline._rpc")
     def test_candidate_pipeline_reads_and_checks_both_vaults(self, rpc):
         def token_account(mint, amount, decimals):
             return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
