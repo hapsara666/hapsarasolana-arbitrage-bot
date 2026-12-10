@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
-from auto_cross_dex_scan import parse_dex_map, build_candidate_pairs, run_auto_scan
+from auto_cross_dex_scan import USDC_MINT, parse_dex_map, build_candidate_pairs, run_auto_scan
 
 
 def pool(dex_id, base="MINT_A", quote="USDC", address=None, tvl=500, age=60):
@@ -53,7 +53,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             {"id": "raydium", "type": "dex", "attributes": {"name": "Raydium"}},
             {"id": "orca", "type": "dex", "attributes": {"name": "Orca"}},
             {"id": "solana_A", "type": "token", "attributes": {"address": "A", "symbol": "AAA"}},
-            {"id": "solana_USDC", "type": "token", "attributes": {"address": "USDC", "symbol": "USDC"}},
+            {"id": "solana_USDC", "type": "token", "attributes": {"address": USDC_MINT, "symbol": "USDC"}},
         ]
         calls = []
         def quote_scanner(*args, **kwargs):
@@ -63,7 +63,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
                 {"status": "NET_POSITIVE_AFTER_ESTIMATED_COSTS", "net_profit_quote_raw": 2, "route": "positive"},
             ]
         result = run_auto_scan(
-            amount=Decimal("100"), quote_mint="USDC", quote_decimals=6,
+            amount=Decimal("100"), quote_mint=USDC_MINT, quote_decimals=6,
             dex_map={"raydium": "Raydium", "orca": "Orca V2"},
             pool_fetcher=lambda **kwargs: {"data": resources, "included": included},
             labels_fetcher=lambda: {"program1": "Raydium", "program2": "Orca V2"},
