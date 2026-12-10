@@ -231,6 +231,8 @@ python cross_dex_arb.py \\\
 
 The quote mint is fixed to WSOL (`So11111111111111111111111111111111111111112`) and 9 decimals. The amount is human SOL, not lamports. Network fee, priority fee, and safety buffer are entered directly in SOL. No SOL/USD price is requested or used. The Jupiter API key remains optional and must be supplied only through the `JUPITER_API_KEY` environment variable.
 
+The automatic cross-DEX scanner also filters the **base token mint decimals** independently of WSOL. Defaults are 6–9 decimals and can be changed with `--min-token-decimals` / `--max-token-decimals`. WSOL remains fixed at 9 decimals. Mint decimals are read with read-only Solana RPC `getMultipleAccounts` (`jsonParsed`) and unknown/unreadable mints are excluded rather than assumed valid. Set `SOLANA_RPC_URL` to your HTTPS RPC provider endpoint; if unset, the scanner falls back to the public Solana mainnet RPC, which may be rate-limited. Keep provider credentials in environment variables and never paste them into chat or commit them.
+
 The engine makes four sequential, quote-only requests: both legs for A-buy/B-sell and both legs for B-buy/A-sell. Each leg is restricted to one DEX label using Jupiter Swap API v1 `GET /quote`. It checks the returned route-plan labels and never supplies `taker` or calls transaction-building or execution endpoints.
 
 Net estimate:
