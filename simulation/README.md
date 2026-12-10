@@ -160,3 +160,38 @@ References:
 - Phoenix InitializeMarket account layout and tag: https://docs.rs/phoenix-v1/latest/phoenix_v1/program/instruction/enum.PhoenixInstruction.html
 - OpenBook v2 public IDL: https://github.com/openbook-dex/openbook-v2/blob/master/idl/openbook_v2.json
 - OpenBook v2 program ID and deployment information: https://github.com/openbook-dex/openbook-v2
+
+
+## Read-only on-chain AMM vault verification
+
+The candidate pipeline now performs an additional read-only check when a decoded
+pool-initialization instruction provides a supported pair of vault accounts:
+- Raydium AMM v4 and CPMM
+- Orca Whirlpools
+- Meteora DLMM
+
+It requests both vaults with Solana RPC `getMultipleAccounts` using
+`encoding=jsonParsed` and `commitment=confirmed`. The verifier requires two
+parsed SPL Token or Token-2022 accounts, checks that their mint addresses match
+the pool's two expected mints, and reads raw token amounts and decimals.
+
+The optional USD estimate multiplies those on-chain token balances by
+GeckoTerminal's indexed base/quote token prices. Therefore:
+- Token balances and mint identities are read from on-chain account data.
+- USD prices are external/indexer-provided; the resulting USD value is an estimate,
+  not an independently sourced oracle valuation.
+- Pool creation age uses the candidate transaction's Solana `blockTime` when
+  available. If it is unavailable, the report leaves the combined filter result
+  unset and retains the separate indexer age.
+- `combined_filter_pass` is only calculated when both the USD estimate and
+  transaction block time are available. It applies the configured minimum USD
+  threshold and maximum age.
+- RPC failures, missing vaults, unexpected token mints, or unsupported layouts
+  are reported as unverified; they are never treated as passing.
+
+PumpSwap's current decoder does not yet expose a verified vault pair, and Phoenix
+and OpenBook are order-book markets rather than AMM pools. Those venues are not
+included in this vault-balance verification stage. A recognized initialization
+instruction alone is not proof of a live pool or market.
+
+No wallet is connected and no transaction is built, signed, submitted, or withdrawn.
