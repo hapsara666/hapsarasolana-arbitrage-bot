@@ -418,7 +418,9 @@ protocol's conservative fee rounding. The helper
 
 **Safety limits:** quote conversion is blocked for Token-2022 pools because
 transfer-fee and extension behavior is not modeled. Pools whose `open_time`
-has not arrived are also blocked. Creator-fee-enabled pools remain unsupported.
+has not arrived are also blocked, and a caller-supplied current slot is
+required to enforce the snapshot freshness limit. Creator-fee-enabled pools
+remain unsupported.
 The adapter does not build or send transactions, and the local quote is not a
 complete transaction simulation or a guarantee of executable output.
 
