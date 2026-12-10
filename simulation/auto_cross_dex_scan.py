@@ -387,6 +387,11 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                     for address in (candidate["pool_a"].address, candidate["pool_b"].address)
                     if address in raydium_local_quotes
                 },
+                "raydium_local_quotes": {
+                    address: raydium_local_quotes[address]
+                    for address in (candidate["pool_a"].address, candidate["pool_b"].address)
+                    if address in raydium_local_quotes
+                },
                 "jupiter_quote_pool_specific": False,
             })
         if candidate is not candidates[min(len(candidates), max_pairs) - 1] and request_interval > 0:
