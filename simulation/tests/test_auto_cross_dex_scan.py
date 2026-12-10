@@ -124,6 +124,50 @@ class AutoCrossDexScanTests(unittest.TestCase):
         self.assertEqual(captured[0][1]["cost_model"].total_quote_raw(), 50_000)
         self.assertEqual(result["quote_decimals"], 9)
 
+    def test_selected_raydium_pool_gets_verified_local_exact_in_preview(self):
+        from unittest.mock import patch
+        captured = []
+        def snapshot_fetcher(address, expected_mints):
+            captured.append((address, expected_mints))
+            return {
+                "status": "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY",
+                "quote_eligible": True,
+                "pool_address": address,
+                "context_slot": 500,
+                "current_slot": 501,
+            }
+        with patch("auto_cross_dex_scan.to_raydium_cpmm_quote_snapshot", return_value=object()):
+            with patch("auto_cross_dex_scan.quote_exact_in", return_value={
+                "status": "LOCAL_QUOTE_OK", "output_amount_raw": 12345,
+                "pool_fee_raw": 500, "input_amount_raw": 100_000_000,
+            }) as quote:
+                result = run_auto_scan(
+                    amount=Decimal("0.1"), quote_mint=WSOL_MINT, quote_decimals=9,
+                    dex_map={"raydium": "Raydium", "orca": "Orca V2"},
+                    pool_fetcher=lambda **kwargs: {
+                        "pools": [pool("raydium"), pool("orca")],
+                        "source_counts": {}, "source_errors": {},
+                    },
+                    labels_fetcher=lambda: {"p1": "Raydium", "p2": "Orca V2"},
+                    token_decimals_fetcher=lambda mints: {"MINT_A": 6},
+                    quote_scanner=lambda *args, **kwargs: [{
+                        "status": "NO_NET_EDGE", "route": "Raydium -> Orca",
+                        "net_profit_quote_raw": -1, "net_profit_quote": "-0.001",
+                        "net_margin_bps": -10, "quote_window_seconds": 1,
+                    }],
+                    raydium_snapshot_fetcher=snapshot_fetcher,
+                )
+        self.assertEqual(captured, [("raydium_POOL", ("MINT_A", WSOL_MINT))])
+        quote.assert_called_once()
+        self.assertEqual(quote.call_args.args[1:3], (WSOL_MINT, "MINT_A"))
+        self.assertEqual(quote.call_args.kwargs["current_slot"], 501)
+        self.assertEqual(result["raydium_cpmm_local_quote_count"], 1)
+        self.assertEqual(
+            result["reports"][0]["raydium_cpmm_local_quotes"]["raydium_POOL"]["status"],
+            "RAYDIUM_CPMM_LOCAL_QUOTE_OK",
+        )
+        self.assertFalse(result["reports"][0]["jupiter_quote_pool_specific"])
+
     def test_base_token_decimal_filter_accepts_six_through_nine(self):
         pools = [pool("raydium", base="MINT6"), pool("orca", base="MINT9"),
                  pool("meteora", base="MINT5"), pool("pump", base="MINT10"),
