@@ -122,7 +122,7 @@ class CandidatePipelineTests(unittest.TestCase):
     @patch("candidate_pipeline._rpc")
     def test_candidate_pipeline_reads_and_checks_both_vaults(self, rpc):
         def token_account(mint, amount, decimals):
-            return {"data": {"parsed": {"info": {
+            return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
                 "mint": mint,
                 "tokenAmount": {"amount": str(amount), "decimals": decimals},
             }}}}
