@@ -101,3 +101,6 @@ Raydium AMM v4 `initialize2` and Raydium CPMM `Initialize` instruction candidate
 
 
 Orca Whirlpools `initialize_pool`, `initialize_pool_v2`, and adaptive-fee pool initialization instruction candidates are now recognized by the read-only decoder. This is not independent pool-state, TVL, or vault-reserve verification; see `simulation/README.md`.
+
+
+Meteora DLMM `initialize_lb_pair`, `initialize_lb_pair2`, and both customizable permissionless pair initialization instructions are now recognized by the read-only decoder. Exact account counts are required to avoid positional misreads around optional IDL accounts. This is instruction-level recognition only, not independent pool-state or liquidity verification; see `simulation/README.md`.

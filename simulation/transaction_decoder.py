@@ -33,6 +33,12 @@ ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DISCRIMINATOR = bytes([143, 94, 96, 76, 172, 1
 ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_ACCOUNT_COUNT = 16
 ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DATA_LENGTHS = (25, 33)
 
+METEORA_DLMM_PROGRAM_ID = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo"
+METEORA_DLMM_INITIALIZE_CUSTOMIZABLE_DISCRIMINATOR = bytes([46, 39, 41, 135, 111, 183, 200, 64])
+METEORA_DLMM_INITIALIZE_CUSTOMIZABLE2_DISCRIMINATOR = bytes([243, 73, 129, 126, 51, 19, 241, 107])
+METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR = bytes([45, 154, 237, 210, 221, 15, 166, 92])
+METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR = bytes([73, 59, 36, 120, 237, 83, 108, 198])
+
 
 def _pubkey(value: Any) -> str:
     if isinstance(value, str):
@@ -252,6 +258,58 @@ def _decode_orca_whirlpool_pool_creations(
     return candidates
 
 
+def _decode_meteora_dlmm_pool_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    """Recognize the four permissionless Meteora DLMM pair initialization instructions.
+
+    Exact account counts are required because the IDL contains optional accounts;
+    this avoids shifting positional fields when an optional account is omitted.
+    """
+    layouts = (
+        ("initialize_lb_pair", METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR, 14),
+        ("initialize_lb_pair2", METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR, 16),
+        ("initialize_customizable_permissionless_lb_pair",
+         METEORA_DLMM_INITIALIZE_CUSTOMIZABLE_DISCRIMINATOR, 14),
+        ("initialize_customizable_permissionless_lb_pair2",
+         METEORA_DLMM_INITIALIZE_CUSTOMIZABLE2_DISCRIMINATOR, 17),
+    )
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != METEORA_DLMM_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or len(data) < 8:
+            continue
+        layout = next((item for item in layouts if data[:8] == item[1]), None)
+        if layout is None:
+            continue
+        name, _, expected_count = layout
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) == expected_count
+        def account_at(index):
+            return accounts[index] if count_valid and len(accounts) > index else None
+        candidates.append({
+            "venue": "Meteora DLMM",
+            "instruction": name,
+            "instruction_scope": scope,
+            "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "pool_address": account_at(0),
+            "creator": account_at(8),
+            "base_mint": account_at(2),
+            "quote_mint": account_at(3),
+            "vault_0": account_at(4),
+            "vault_1": account_at(5),
+            "account_count": len(accounts),
+            "expected_account_count": expected_count,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "pool_state_verified": False,
+        })
+    return candidates
+
+
 def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("RPC transaction response must be an object")
@@ -299,5 +357,6 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
         "raydium_amm_v4_pool_creations": _decode_raydium_amm_v4_pool_creations(message, meta, raw_account_keys),
         "raydium_cpmm_pool_creations": _decode_raydium_cpmm_pool_creations(message, meta, raw_account_keys),
         "orca_whirlpool_pool_creations": _decode_orca_whirlpool_pool_creations(message, meta, raw_account_keys),
-        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, and Orca Whirlpools pool-initialization instruction recognition; pool state/TVL/age not verified",
+        "meteora_dlmm_pool_creations": _decode_meteora_dlmm_pool_creations(message, meta, raw_account_keys),
+        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, Orca Whirlpools, and Meteora DLMM pool-initialization instruction recognition; pool state/TVL/age not verified",
     }

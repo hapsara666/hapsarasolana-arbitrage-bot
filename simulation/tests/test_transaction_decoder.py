@@ -323,5 +323,81 @@ class TransactionDecoderTests(unittest.TestCase):
         self.assertEqual(item["status"], "ACCOUNT_COUNT_MISMATCH")
         self.assertIsNone(item["pool_address"])
 
+
+    def test_decodes_meteora_dlmm_permissionless_initializers(self):
+        from transaction_decoder import (
+            METEORA_DLMM_PROGRAM_ID,
+            METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR,
+            METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR,
+            METEORA_DLMM_INITIALIZE_CUSTOMIZABLE_DISCRIMINATOR,
+            METEORA_DLMM_INITIALIZE_CUSTOMIZABLE2_DISCRIMINATOR,
+        )
+        cases = [
+            (METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR, 14, "initialize_lb_pair"),
+            (METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR, 16, "initialize_lb_pair2"),
+            (METEORA_DLMM_INITIALIZE_CUSTOMIZABLE_DISCRIMINATOR, 14,
+             "initialize_customizable_permissionless_lb_pair"),
+            (METEORA_DLMM_INITIALIZE_CUSTOMIZABLE2_DISCRIMINATOR, 17,
+             "initialize_customizable_permissionless_lb_pair2"),
+        ]
+        for discriminator, count, name in cases:
+            with self.subTest(instruction=name):
+                accounts = [f"METEORA{i}" for i in range(count)]
+                payload = {"result": {"transaction": {"signatures": ["meteora"],
+                    "message": {"accountKeys": accounts + [METEORA_DLMM_PROGRAM_ID],
+                        "instructions": [{"programIdIndex": count, "accounts": list(range(count)),
+                            "data": _base58_encode(discriminator + bytes(40))}]}},
+                    "meta": {"err": None}}}
+                item = decode_transaction(payload)["meteora_dlmm_pool_creations"][0]
+                self.assertEqual(item["instruction"], name)
+                self.assertEqual(item["pool_address"], "METEORA0")
+                self.assertEqual(item["creator"], "METEORA8")
+                self.assertEqual(item["base_mint"], "METEORA2")
+                self.assertEqual(item["quote_mint"], "METEORA3")
+                self.assertEqual(item["vault_0"], "METEORA4")
+                self.assertEqual(item["vault_1"], "METEORA5")
+                self.assertEqual(item["status"], "INSTRUCTION_CANDIDATE")
+                self.assertFalse(item["pool_state_verified"])
+
+    def test_rejects_meteora_dlmm_non_initialize_instruction(self):
+        from transaction_decoder import METEORA_DLMM_PROGRAM_ID
+        payload = {"result": {"transaction": {"signatures": ["meteora-swap"],
+            "message": {"accountKeys": [METEORA_DLMM_PROGRAM_ID, "POOL"],
+                "instructions": [{"programIdIndex": 0, "accounts": [1],
+                    "data": _base58_encode(bytes([1,2,3,4,5,6,7,8]) + bytes(40))}]}},
+            "meta": {"err": None}}}
+        self.assertEqual(decode_transaction(payload)["meteora_dlmm_pool_creations"], [])
+
+    def test_marks_meteora_dlmm_wrong_account_count_without_positional_fields(self):
+        from transaction_decoder import (
+            METEORA_DLMM_PROGRAM_ID, METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR
+        )
+        accounts = [f"METEORA{i}" for i in range(15)]
+        payload = {"result": {"transaction": {"signatures": ["meteora-short"],
+            "message": {"accountKeys": accounts + [METEORA_DLMM_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 15, "accounts": list(range(15)),
+                    "data": _base58_encode(METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR + bytes(40))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["meteora_dlmm_pool_creations"][0]
+        self.assertEqual(item["status"], "ACCOUNT_COUNT_MISMATCH")
+        self.assertIsNone(item["pool_address"])
+        self.assertIsNone(item["base_mint"])
+
+    def test_decodes_meteora_dlmm_inner_instruction(self):
+        from transaction_decoder import (
+            METEORA_DLMM_PROGRAM_ID, METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR
+        )
+        accounts = [f"INNER{i}" for i in range(14)]
+        payload = {"result": {"transaction": {"signatures": ["meteora-inner"],
+            "message": {"accountKeys": accounts + [METEORA_DLMM_PROGRAM_ID],
+                "instructions": []}},
+            "meta": {"err": None, "innerInstructions": [{"index": 0, "instructions": [
+                {"programIdIndex": 14, "accounts": list(range(14)),
+                 "data": _base58_encode(METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR + bytes(40))}
+            ]}]}}}
+        item = decode_transaction(payload)["meteora_dlmm_pool_creations"][0]
+        self.assertEqual(item["instruction_scope"], "inner")
+        self.assertEqual(item["pool_address"], "INNER0")
+
 if __name__ == "__main__":
     unittest.main()

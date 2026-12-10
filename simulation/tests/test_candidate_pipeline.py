@@ -86,4 +86,17 @@ class CandidatePipelineTests(unittest.TestCase):
             print_report(report)
         self.assertIn("ORCA WHIRLPOOLS INITIALIZE: INSTRUCTION_CANDIDATE", output.getvalue())
 
+
+    def test_report_displays_meteora_dlmm_pool_candidate(self):
+        report = {"status": "DECODED_NOT_MATCHED", "message": "No indexer match",
+            "decoded": {"account_keys": [], "token_mints": [], "program_ids": [],
+                "meteora_dlmm_pool_creations": [{"status": "INSTRUCTION_CANDIDATE",
+                    "pool_address": "DLMM_POOL", "creator": "FUNDER", "base_mint": "M0",
+                    "quote_mint": "M1", "account_count": 16, "expected_account_count": 16}]}}
+        output = StringIO()
+        with redirect_stdout(output):
+            print_report(report)
+        self.assertIn("METEORA DLMM INITIALIZE: INSTRUCTION_CANDIDATE", output.getvalue())
+        self.assertIn("pool= DLMM_POOL", output.getvalue())
+
 if __name__=="__main__": unittest.main()

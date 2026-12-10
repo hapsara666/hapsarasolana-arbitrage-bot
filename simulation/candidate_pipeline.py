@@ -116,6 +116,7 @@ def print_report(report: dict) -> None:
             ("RAYDIUM AMM V4 INITIALIZE2", "raydium_amm_v4_pool_creations"),
             ("RAYDIUM CPMM INITIALIZE", "raydium_cpmm_pool_creations"),
             ("ORCA WHIRLPOOLS INITIALIZE", "orca_whirlpool_pool_creations"),
+            ("METEORA DLMM INITIALIZE", "meteora_dlmm_pool_creations"),
         )
         for label, key in candidate_groups:
             for item in decoded.get(key, []):

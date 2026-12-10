@@ -138,3 +138,12 @@ References:
 - Orca generated InitializePool V2 account layout and discriminator: https://docs.rs/orca_whirlpools_client/latest/src/orca_whirlpools_client/generated/instructions/initialize_pool_v2.rs.html
 - Orca generated adaptive-fee account layout and discriminator: https://docs.rs/orca_whirlpools_client/latest/src/orca_whirlpools_client/generated/instructions/initialize_pool_with_adaptive_fee.rs.html
 - Orca InitializePool account layout: https://docs.rs/orca_whirlpools_client/latest/orca_whirlpools_client/struct.InitializePool.html
+
+
+## Meteora DLMM pool initialization decoder
+
+The read-only transaction decoder recognizes the four permissionless Meteora DLMM pair initialization instructions in the current public SDK IDL: `initialize_lb_pair`, `initialize_lb_pair2`, `initialize_customizable_permissionless_lb_pair`, and `initialize_customizable_permissionless_lb_pair2`. It extracts the LB pair, token mints, reserve accounts, and funder using the IDL account positions.
+
+The decoder requires the exact account count for each instruction because the IDL includes optional accounts. If the count differs, it reports `ACCOUNT_COUNT_MISMATCH` and suppresses positional account fields rather than guessing shifted positions. This is instruction recognition only; it does not verify resulting account state, successful pool creation, vault balances, TVL, or age. Permissioned pair initialization is not included.
+
+Reference: Meteora DLMM SDK public IDL: https://github.com/MeteoraAg/dlmm-sdk/blob/main/idls/dlmm.json
