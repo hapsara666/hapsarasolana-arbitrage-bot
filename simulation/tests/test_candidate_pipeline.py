@@ -120,6 +120,29 @@ class CandidatePipelineTests(unittest.TestCase):
 
 
     @patch("candidate_pipeline._rpc")
+    @patch("candidate_pipeline._rpc")
+    def test_pumpswap_candidate_reads_and_checks_both_vaults(self, rpc):
+        def token_account(mint, amount, decimals):
+            return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
+                "mint": mint,
+                "tokenAmount": {"amount": str(amount), "decimals": decimals},
+            }}}}
+        rpc.return_value = {"result": {"value": [
+            token_account("BASE_MINT", 2500000, 6),
+            token_account("QUOTE_MINT", 125000000, 6),
+        ]}}
+        decoded = {"pump_swap_pool_creations": [{
+            "pool_address": "PUMP_POOL", "account_count_valid": True,
+            "vault_0": "PUMP_BASE_VAULT", "vault_1": "PUMP_QUOTE_VAULT",
+        }]}
+        pool = SimpleNamespace(
+            address="PUMP_POOL", base_mint="BASE_MINT", quote_mint="QUOTE_MINT",
+            base_price_usd=2.0, quote_price_usd=1.0,
+        )
+        result = _verify_match_onchain(decoded, pool, 200.0, 15.0)
+        self.assertEqual(result["status"], "ONCHAIN_VAULTS_VERIFIED")
+        self.assertEqual(rpc.call_args.args[1][0], ["PUMP_BASE_VAULT", "PUMP_QUOTE_VAULT"])
+
     def test_candidate_pipeline_reads_and_checks_both_vaults(self, rpc):
         def token_account(mint, amount, decimals):
             return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
