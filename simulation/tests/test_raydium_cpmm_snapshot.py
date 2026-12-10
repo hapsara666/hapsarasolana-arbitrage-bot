@@ -23,7 +23,7 @@ def b58decode(value):
     for char in value:
         number = number * 58 + alphabet.index(char)
     raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
-    return b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
+    return b"\x00" * (len(value) - len(value.lstrip("1"))) + raw
 
 
 def key(byte):
@@ -80,7 +80,7 @@ def make_config():
 
 def make_mint(mint_key, decimals):
     raw = bytearray(82)
-    put(raw, 0, mint_key)
+    put(raw, 0, key(88))  # mint authority; mint address is not stored in Mint account data
     u8(raw, 44, decimals)
     u8(raw, 45, 1)
     return rpc_account(SPL_TOKEN_PROGRAM_ID, raw)
