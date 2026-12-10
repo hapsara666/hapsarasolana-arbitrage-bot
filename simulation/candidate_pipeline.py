@@ -1,8 +1,9 @@
-"""Read-only pipeline: fetch candidate transaction, decode generic accounts, match indexer pools.
+"""Read-only pipeline: decode candidate transactions, match indexed pools, and verify AMM vaults.
 
-An exact account-address match is required before applying the indexer's TVL/age
-filters. This is still indexer verification, NOT independent on-chain reserve
-verification and NOT an executable arbitrage signal.
+An exact pool-address match is required. Supported AMM vault balances and mint
+identities are checked through Solana RPC. USD valuation uses external indexed
+prices, and creation age uses transaction blockTime when available. This is not
+an executable arbitrage signal.
 """
 from __future__ import annotations
 import json
@@ -155,7 +156,7 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
     return {
         "status": "INDEXER_FILTER_PASS" if passed else "INDEXER_MATCH_FILTER_FAIL",
         "signature": signature, "matches": matches, "decoded": decoded,
-        "message": "Exact address matched; TVL and age are third-party indexer values, not independently verified on-chain reserves."
+        "message": "Exact address matched. Supported vault balances and mints are read from Solana RPC; USD estimates use indexed token prices. Indexer age remains separate when transaction blockTime is unavailable."
     }
 
 
@@ -177,7 +178,12 @@ def print_report(report: dict) -> None:
         print("  ON-CHAIN:", onchain.get("status"),
               "| estimated_TVL_USD=", onchain.get("estimated_tvl_usd"),
               "| creation_age_minutes=", onchain.get("creation_age_minutes"),
-              "| filter_pass=", onchain.get("onchain_filter_pass"))
+              "| combined_filter_pass=", onchain.get("combined_filter_pass"))
+        if onchain.get("usd_estimate_source"):
+            print("    USD source:", onchain["usd_estimate_source"])
+        for vault in onchain.get("vaults", []):
+            print("    VAULT:", vault["mint"], "| amount=", vault["ui_amount"],
+                  "| estimated_USD=", vault.get("estimated_value_usd"))
     decoded = report.get("decoded") or {}
     if decoded:
         print("  DECODED:", len(decoded.get("account_keys", [])), "accounts |",
