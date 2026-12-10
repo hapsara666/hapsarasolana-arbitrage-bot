@@ -129,6 +129,30 @@ class LocalQuoteEngineTests(unittest.TestCase):
                 pool("PoolA", "raydium"), pool_b, 100, current_slot=101,
             )
 
+    def test_two_pool_cycle_rejects_mismatched_shared_token_decimals(self):
+        pool_b = ConstantProductPoolSnapshot(
+            pool_address="PoolB", dex_id="meteora", mint_a=WSOL_MINT,
+            mint_b=TOKEN, reserve_a_raw=1_100_000_000,
+            reserve_b_raw=2_000_000_000, decimals_a=9, decimals_b=9,
+            fee_bps=25, context_slot=100,
+        )
+        with self.assertRaisesRegex(ValueError, "shared token decimals"):
+            simulate_two_pool_cycle(
+                pool("PoolA", "raydium"), pool_b, 100, current_slot=101,
+            )
+
+    def test_two_pool_cycle_requires_wsol_lamport_decimals(self):
+        pool_a = ConstantProductPoolSnapshot(
+            pool_address="PoolA", dex_id="raydium", mint_a=WSOL_MINT,
+            mint_b=TOKEN, reserve_a_raw=1_000_000_000,
+            reserve_b_raw=2_000_000_000, decimals_a=8, decimals_b=6,
+            fee_bps=30, context_slot=100,
+        )
+        with self.assertRaisesRegex(ValueError, "WSOL must use 9 decimals"):
+            simulate_two_pool_cycle(
+                pool_a, pool("PoolB", "meteora"), 100, current_slot=101,
+            )
+
     def test_rejects_fee_at_or_above_100_percent(self):
         with self.assertRaisesRegex(ValueError, "below 10000"):
             quote_exact_in(
