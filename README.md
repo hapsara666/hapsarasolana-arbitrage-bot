@@ -185,3 +185,24 @@ are estimates entered by the operator; account rent, failed-transaction costs,
 MEV, market movement and actual landing risk may not be fully represented.
 The simulator does not inspect a wallet, construct a transaction, sign, or send
 anything. A positive result is not a promise of profit.
+
+
+## Automatic cross-DEX candidate scan (read-only)
+
+\`simulation/auto_cross_dex_scan.py\` combines eligible GeckoTerminal pools with Jupiter DEX-restricted quote checks. It groups only pools with the same base mint and quote mint, tests both round-trip directions, caps the number of candidate venue pairs, and sorts positive paper results first.
+
+The GeckoTerminal DEX ID or display name must be explicitly mapped to an exact current Jupiter DEX label. Labels are validated against Jupiter's current label endpoint. Example (replace these mappings with the actual labels shown by your data):
+
+\`\`\`bash
+cd simulation
+python auto_cross_dex_scan.py \\
+  --amount 100 \\
+  --min-tvl 200 \\
+  --max-age-minutes 15 \\
+  --max-pairs 5 \\
+  --dex-map "raydium=Raydium;orca=Orca V2"
+\`\`\`
+
+Unmapped venues are skipped and reported. Pools not paired against the configured quote mint (USDC by default) are skipped. Quote requests are rate-spaced and capped by \`--max-pairs\`.
+
+**Important:** Jupiter restricts quotes by DEX label, not by the exact GeckoTerminal pool address printed in the report. It may quote another pool on that DEX. Quotes are separate and non-atomic; indexed TVL does not guarantee quote depth or fillability. This remains a paper simulator with no wallet, signing, transaction building, or transaction sending.
