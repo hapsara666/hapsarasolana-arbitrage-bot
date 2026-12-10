@@ -42,6 +42,28 @@ class LocalQuoteEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "LOCAL_QUOTE_OK")
         self.assertFalse(result["transactions_sent"])
 
+    def test_exact_fraction_fee_uses_ceil_rounding(self):
+        snapshot = ConstantProductPoolSnapshot(
+            pool_address="PoolA", dex_id="raydium", mint_a=WSOL_MINT, mint_b=TOKEN,
+            reserve_a_raw=1_000_000, reserve_b_raw=2_000_000,
+            decimals_a=9, decimals_b=6, fee_bps=0, context_slot=100,
+            fee_rate_numerator=1234, fee_rate_denominator=1_000_000,
+        )
+        result = quote_exact_in(snapshot, WSOL_MINT, TOKEN, 10_000, 101)
+        self.assertEqual(result["pool_fee_raw"], 13)
+        self.assertEqual(result["input_after_fee_raw"], 9_987)
+        self.assertEqual(result["fee_rate_numerator"], 1234)
+        self.assertEqual(result["fee_rate_denominator"], 1_000_000)
+
+    def test_rejects_incomplete_or_invalid_exact_fee_fraction(self):
+        snapshot = ConstantProductPoolSnapshot(
+            pool_address="PoolA", dex_id="raydium", mint_a=WSOL_MINT, mint_b=TOKEN,
+            reserve_a_raw=1_000, reserve_b_raw=2_000, decimals_a=9, decimals_b=6,
+            fee_bps=0, context_slot=100, fee_rate_numerator=10,
+        )
+        with self.assertRaisesRegex(ValueError, "supplied together"):
+            quote_exact_in(snapshot, WSOL_MINT, TOKEN, 100, 101)
+
     def test_reverse_direction_uses_reversed_reserves_and_decimals(self):
         snapshot = pool("PoolA", "raydium")
         result = quote_exact_in(snapshot, TOKEN, WSOL_MINT, 100_000_000, 101)
