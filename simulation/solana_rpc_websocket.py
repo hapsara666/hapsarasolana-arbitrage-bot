@@ -21,7 +21,7 @@ DEFAULT_PROGRAMS = {
     "Lifinity v1":"EewxydAPCCVuNEyrVN68PuSYdQ7wKn27V9Gjeoi8dy3S",
     "Lifinity v2":"2wT8Yq49kHgDzXuPxZSaeLaH1qbmGXtEyPy64bL7aD3c",
 }
-POOL_EVENT_HINTS=("initialize_pool","initializepool","create_pool","createpool","initialize_lb_pair","initializelbpair","initialize whirlpool","initialize_virtual_pool_with_spl_token","initialize_virtual_pool_with_token2022","initialize_virtual_pool_with_token2022_transfer_hook")
+POOL_EVENT_HINTS=("initialize_pool","initializepool","create_pool","createpool","initialize_lb_pair","initializelbpair","initialize whirlpool","initialize_virtual_pool_with_spl_token","initializevirtualpoolwithspltoken","initialize_virtual_pool_with_token2022","initializevirtualpoolwithtoken2022","initialize_virtual_pool_with_token2022_transfer_hook","initializevirtualpoolwithtoken2022transferhook")
 
 def is_pool_creation_candidate(logs):
     combined=" ".join(str(x) for x in logs).lower().replace("-","_")
