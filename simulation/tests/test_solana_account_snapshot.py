@@ -2,19 +2,16 @@ import json
 import unittest
 from unittest.mock import patch
 
-from solana_account_snapshot import fetch_account_snapshot
+from solana_account_snapshot import account_from_snapshot, fetch_account_snapshot
 
 
 class _Response:
     def __init__(self, payload):
         self.payload = json.dumps(payload).encode()
-
     def __enter__(self):
         return self
-
     def __exit__(self, *args):
         return False
-
     def read(self, limit=-1):
         return self.payload[:limit]
 
@@ -76,6 +73,17 @@ class SolanaAccountSnapshotTests(unittest.TestCase):
             result = fetch_account_snapshot(["pool"], "https://rpc.invalid")
         self.assertTrue(result["read_only"])
         self.assertFalse(result["transactions_sent"])
+
+    def test_extracts_only_exact_existing_account(self):
+        snapshot = {"context_slot": 12, "accounts": [
+            {"address": "pool", "exists": True, "account": {"owner": "program"}},
+            {"address": "vault", "exists": False, "account": None},
+        ]}
+        self.assertEqual(account_from_snapshot(snapshot, "pool")["owner"], "program")
+        with self.assertRaises(ValueError):
+            account_from_snapshot(snapshot, "vault")
+        with self.assertRaises(ValueError):
+            account_from_snapshot(snapshot, "other")
 
 
 if __name__ == "__main__":
