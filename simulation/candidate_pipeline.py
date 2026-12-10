@@ -122,8 +122,10 @@ def print_report(report: dict) -> None:
         )
         for label, key in candidate_groups:
             for item in decoded.get(key, []):
+                address_label = "pool=" if item.get("pool_address") else "market="
+                address = item.get("pool_address") or item.get("market_address")
                 print("  " + label + ":", item.get("status"),
-                      "| pool/market=", item.get("pool_address") or item.get("market_address"),
+                      "| " + address_label, address,
                       "| creator=", item.get("creator"),
                       "| mint_0=", item.get("base_mint"),
                       "| mint_1=", item.get("quote_mint"),
