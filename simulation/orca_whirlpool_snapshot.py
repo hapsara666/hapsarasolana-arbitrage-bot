@@ -113,6 +113,12 @@ def decode_fixed_tick_array_account(data: bytes) -> dict[str, Any]:
             "initialized": initialized,
             "liquidity_net": _i128(data, offset + 1),
             "liquidity_gross": _u128(data, offset + 17),
+            "fee_growth_outside_a": _u128(data, offset + 33),
+            "fee_growth_outside_b": _u128(data, offset + 49),
+            "reward_growths_outside": [
+                _u128(data, offset + 65 + reward_index * 16)
+                for reward_index in range(3)
+            ],
         })
         offset += TICK_SIZE
     return {
@@ -156,11 +162,18 @@ def decode_orca_snapshot(
     The caller supplies tick-array addresses derived with Orca's canonical PDA
     rules. Missing arrays are rejected; callers must not fabricate empty arrays.
     """
-    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("context_slot"), int):
+    if (not isinstance(snapshot, dict)
+            or not isinstance(snapshot.get("context_slot"), int)
+            or isinstance(snapshot.get("context_slot"), bool)
+            or snapshot["context_slot"] < 1):
         raise ValueError("A valid context-bearing Solana account snapshot is required")
+    if not isinstance(pool_address, str) or not pool_address:
+        raise ValueError("An exact Whirlpool pool address is required")
     tick_addresses = tuple(tick_array_addresses)
-    if not tick_addresses or any(not isinstance(x, str) or not x for x in tick_addresses):
-        raise ValueError("At least one exact tick-array address is required")
+    if not 1 <= len(tick_addresses) <= 6 or any(
+        not isinstance(x, str) or not x for x in tick_addresses
+    ):
+        raise ValueError("Between one and six exact tick-array addresses are required")
     addresses = (pool_address,) + tick_addresses + ((oracle_address,) if oracle_address else ())
     if len(set(addresses)) != len(addresses):
         raise ValueError("Orca snapshot account addresses must be unique")
@@ -186,6 +199,8 @@ def decode_orca_snapshot(
     if tick_spacing < 1:
         raise ValueError("Whirlpool tick spacing is invalid")
     ticks_per_array = TICKS_PER_ARRAY * tick_spacing
+    if any(x["start_tick_index"] % ticks_per_array != 0 for x in tick_arrays):
+        raise ValueError("Tick-array start index is not aligned to pool tick spacing")
     current_start = (pool["tick_current_index"] // ticks_per_array) * ticks_per_array
     if not any(x["start_tick_index"] == current_start for x in tick_arrays):
         raise ValueError("Supplied tick arrays do not include the current tick array")
