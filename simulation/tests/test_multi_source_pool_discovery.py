@@ -87,6 +87,48 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(selected, ["ORCA_C", "PUMP_A", "RAY_D"])
 
+    def test_seed_selection_prefers_wsol_pools_within_each_dex(self):
+        pools = [
+            discovery.DiscoveredPool(
+                dex="Pump.fun", dex_id="pump-fun", address="P_USDC",
+                pair="A/USDC", base_mint="TOKEN_USDC", base_symbol="A",
+                quote_symbol="USDC", tvl_usd=9000, age_seconds=5,
+                base_price_usd=None, quote_mint="USDC",
+            ),
+            discovery.DiscoveredPool(
+                dex="Pump.fun", dex_id="pump-fun", address="P_SOL",
+                pair="B/SOL", base_mint="TOKEN_SOL", base_symbol="B",
+                quote_symbol="SOL", tvl_usd=100, age_seconds=60,
+                base_price_usd=None, quote_mint="WSOL",
+            ),
+        ]
+        selected = discovery._select_diverse_seed_mints(
+            pools, quote_mint="WSOL", limit=1
+        )
+        self.assertEqual(selected, ["TOKEN_SOL"])
+        diag = discovery._seed_selection_diagnostics(pools, selected)
+        self.assertEqual(diag["selected_mint_count"], 1)
+        self.assertEqual(diag["selected_mints_by_dex"], {"pump-fun": 1})
+
+    def test_base_mint_coverage_finds_overlaps_before_filters(self):
+        def make_pool(dex_id, address, mint, quote="WSOL"):
+            return discovery.DiscoveredPool(
+                dex=dex_id, dex_id=dex_id, address=address, pair=f"{mint}/SOL",
+                base_mint=mint, base_symbol=mint, quote_symbol="SOL",
+                tvl_usd=50, age_seconds=999999, base_price_usd=None,
+                quote_mint=quote,
+            )
+        coverage = discovery._base_mint_coverage([
+            make_pool("raydium", "R1", "SHARED"),
+            make_pool("orca", "O1", "SHARED"),
+            make_pool("pump-fun", "P1", "PUMP_ONLY"),
+            make_pool("meteora", "M1", "OTHER_QUOTE", quote="USDC"),
+        ], "WSOL")
+        self.assertEqual(coverage["by_dex_id"]["raydium"]["unique_base_mints"], 1)
+        self.assertEqual(coverage["shared_base_mints_across_dex_ids"], [
+            {"base_mint": "SHARED", "dex_ids": ["orca", "raydium"], "pool_count": 2}
+        ])
+
     def test_seed_selection_prioritizes_explicit_mints_and_deduplicates(self):
         pools = [
             discovery.DiscoveredPool(
