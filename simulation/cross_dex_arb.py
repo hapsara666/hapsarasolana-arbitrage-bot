@@ -267,12 +267,12 @@ def main() -> None:
         description="Read-only two-sided cross-DEX arbitrage quote simulator; no transactions are built or sent"
     )
     parser.add_argument("--quote-mint", default=USDC_MINT, help="Starting/ending token mint (default: Solana USDC)")
-    parser.add_argument("--base-mint", required=True, help="Intermediate token mint, e.g. wrapped SOL")
-    parser.add_argument("--amount", type=_decimal_arg, required=True, help="Starting amount in human quote-token units")
+    parser.add_argument("--base-mint", help="Intermediate token mint, e.g. wrapped SOL")
+    parser.add_argument("--amount", type=_decimal_arg, help="Starting amount in human quote-token units")
     parser.add_argument("--quote-decimals", type=int, default=6, help="Quote token decimals (USDC default: 6)")
     parser.add_argument("--quote-token-price-usd", type=_decimal_arg, default=Decimal("1"))
-    parser.add_argument("--dex-a", required=True, help="Exact Jupiter DEX label for venue A")
-    parser.add_argument("--dex-b", required=True, help="Exact Jupiter DEX label for venue B")
+    parser.add_argument("--dex-a", help="Exact Jupiter DEX label for venue A")
+    parser.add_argument("--dex-b", help="Exact Jupiter DEX label for venue B")
     parser.add_argument("--slippage-bps", type=int, default=50)
     parser.add_argument("--network-fee-usd", type=_decimal_arg, default=Decimal("0.01"))
     parser.add_argument("--priority-fee-usd", type=_decimal_arg, default=Decimal("0.02"))
@@ -290,6 +290,10 @@ def main() -> None:
         for program_id, label in sorted(labels.items(), key=lambda item: item[1].casefold()):
             print(f"{label}: {program_id}")
         return
+
+    missing = [name for name in ("base_mint", "amount", "dex_a", "dex_b") if getattr(args, name) is None]
+    if missing:
+        parser.error("required unless --list-dexes is used: " + ", ".join("--" + name.replace("_", "-") for name in missing))
 
     if args.quote_decimals < 0 or args.quote_decimals > 18:
         parser.error("--quote-decimals must be between 0 and 18")
