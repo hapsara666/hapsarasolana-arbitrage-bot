@@ -67,6 +67,7 @@ def _matching_pool_instruction(decoded: dict, pool_address: str):
         "raydium_cpmm_pool_creations",
         "orca_whirlpool_pool_creations",
         "meteora_dlmm_pool_creations",
+        "meteora_dbc_pool_creations",
         "pump_swap_pool_creations",
     )
     for key in groups:
@@ -209,6 +210,7 @@ def print_report(report: dict) -> None:
             ("RAYDIUM CPMM INITIALIZE", "raydium_cpmm_pool_creations"),
             ("ORCA WHIRLPOOLS INITIALIZE", "orca_whirlpool_pool_creations"),
             ("METEORA DLMM INITIALIZE", "meteora_dlmm_pool_creations"),
+            ("METEORA DBC VIRTUAL POOL INITIALIZE", "meteora_dbc_pool_creations"),
             ("PHOENIX INITIALIZE MARKET", "phoenix_market_creations"),
             ("OPENBOOK V2 CREATE MARKET", "openbook_v2_market_creations"),
         )
