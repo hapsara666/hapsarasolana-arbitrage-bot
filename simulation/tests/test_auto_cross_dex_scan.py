@@ -65,7 +65,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
         result = run_auto_scan(
             amount=Decimal("100"), quote_mint="USDC", quote_decimals=6,
             dex_map={"raydium": "Raydium", "orca": "Orca V2"},
-            pool_fetcher=lambda: {"data": resources, "included": included},
+            pool_fetcher=lambda **kwargs: {"data": resources, "included": included},
             labels_fetcher=lambda: {"program1": "Raydium", "program2": "Orca V2"},
             quote_scanner=quote_scanner, request_interval=1.1)
         self.assertEqual(len(calls), 1)
@@ -79,7 +79,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             run_auto_scan(
                 amount=Decimal("1"), quote_mint="USDC", quote_decimals=6,
                 dex_map={"raydium": "Not a real label"},
-                pool_fetcher=lambda: {"data": [], "included": []},
+                pool_fetcher=lambda **kwargs: {"data": [], "included": []},
                 labels_fetcher=lambda: {"program1": "Raydium"})
 
 
