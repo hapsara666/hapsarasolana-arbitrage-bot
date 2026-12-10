@@ -240,10 +240,10 @@ def fetch_raydium_pools(
     else:
         stats["fallback_used"] = None
 
-    if seeds and pools:
-        stats["query_mode"] = "seed_mint_pairs"
-    elif seeds:
+    if seeds and stats.get("fallback_used"):
         stats["query_mode"] = "seed_mint_pairs_then_liquidity_fallback"
+    elif seeds:
+        stats["query_mode"] = "seed_mint_pairs"
     return list({pool.address: pool for pool in pools}.values())
 
 
