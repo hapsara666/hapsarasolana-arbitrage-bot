@@ -59,8 +59,9 @@ class NewPoolScannerTests(unittest.TestCase):
         other = pool("POOL_OTHER", "unknown-dex", 900, "2026-12-10T00:00:00Z", 1)
         self.assertIsNone(parse_pool(other, INCLUDED, NOW))
 
+    @patch("new_pool_scanner.time.sleep")
     @patch("new_pool_scanner.urlopen")
-    def test_fetch_new_pools_paginates_and_deduplicates(self, mocked_urlopen):
+    def test_fetch_new_pools_paginates_and_deduplicates(self, mocked_urlopen, mocked_sleep):
         class Response:
             def __init__(self, payload):
                 self.payload = payload
@@ -80,10 +81,20 @@ class NewPoolScannerTests(unittest.TestCase):
         self.assertEqual([item["attributes"]["address"] for item in result["data"]], ["POOL_A", "POOL_B"])
         self.assertEqual(len(result["included"]), 1)
         self.assertEqual(result["pages_fetched"], 2)
+        self.assertEqual(result["request_interval_seconds"], 6.1)
+        mocked_sleep.assert_called_once_with(6.1)
 
     def test_fetch_new_pools_rejects_invalid_page_limit(self):
         with self.assertRaises(ValueError):
             fetch_new_pools(max_pages=0)
+
+    def test_fetch_new_pools_rejects_too_fast_public_api_interval(self):
+        with self.assertRaises(ValueError):
+            fetch_new_pools(max_pages=1, request_interval=1.0)
+
+    def test_default_gecko_page_budget_is_expanded(self):
+        import new_pool_scanner
+        self.assertEqual(new_pool_scanner.MAX_NEW_POOL_PAGES, 10)
 
     def test_spread_is_indicative_and_cross_dex(self):
         found = eligible_pools([self.raydium, self.orca], INCLUDED, NOW)
