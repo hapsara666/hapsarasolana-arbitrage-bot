@@ -111,10 +111,16 @@ def print_report(report: dict) -> None:
         print("  DECODED:", len(decoded.get("account_keys", [])), "accounts |",
               len(decoded.get("token_mints", [])), "token mints |",
               len(decoded.get("program_ids", [])), "instruction programs")
-        for item in decoded.get("pump_swap_pool_creations", []):
-            print("  PUMPSWAP CREATE_POOL:", item.get("status"),
-                  "| pool=", item.get("pool_address"),
-                  "| creator=", item.get("creator"),
-                  "| base_mint=", item.get("base_mint"),
-                  "| quote_mint=", item.get("quote_mint"),
-                  "| accounts=", item.get("account_count"), "/", item.get("expected_account_count"))
+        candidate_groups = (
+            ("PUMPSWAP CREATE_POOL", "pump_swap_pool_creations"),
+            ("RAYDIUM AMM V4 INITIALIZE2", "raydium_amm_v4_pool_creations"),
+            ("RAYDIUM CPMM INITIALIZE", "raydium_cpmm_pool_creations"),
+        )
+        for label, key in candidate_groups:
+            for item in decoded.get(key, []):
+                print("  " + label + ":", item.get("status"),
+                      "| pool=", item.get("pool_address"),
+                      "| creator=", item.get("creator"),
+                      "| mint_0=", item.get("base_mint"),
+                      "| mint_1=", item.get("quote_mint"),
+                      "| accounts=", item.get("account_count"), "/", item.get("expected_account_count"))

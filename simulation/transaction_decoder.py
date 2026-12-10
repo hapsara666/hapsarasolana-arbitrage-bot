@@ -12,6 +12,16 @@ PUMPSWAP_PROGRAM_ID = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 PUMPSWAP_CREATE_POOL_DISCRIMINATOR = bytes([233, 146, 209, 142, 207, 104, 64, 188])
 PUMPSWAP_CREATE_POOL_ACCOUNT_COUNT = 18
 
+RAYDIUM_AMM_V4_PROGRAM_ID = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
+RAYDIUM_AMM_V4_INITIALIZE2_TAG = 1
+RAYDIUM_AMM_V4_INITIALIZE2_DATA_LENGTH = 26
+RAYDIUM_AMM_V4_INITIALIZE2_ACCOUNT_COUNT = 21
+
+RAYDIUM_CPMM_PROGRAM_ID = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C"
+RAYDIUM_CPMM_INITIALIZE_DISCRIMINATOR = bytes([175, 175, 109, 31, 13, 152, 155, 237])
+RAYDIUM_CPMM_INITIALIZE_DATA_LENGTH = 32
+RAYDIUM_CPMM_INITIALIZE_ACCOUNT_COUNT = 20
+
 
 def _pubkey(value: Any) -> str:
     if isinstance(value, str):
@@ -98,6 +108,72 @@ def _decode_pumpswap_pool_creations(
     return candidates
 
 
+def _decode_raydium_amm_v4_pool_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != RAYDIUM_AMM_V4_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or len(data) != RAYDIUM_AMM_V4_INITIALIZE2_DATA_LENGTH:
+            continue
+        if data[0] != RAYDIUM_AMM_V4_INITIALIZE2_TAG:
+            continue
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) == RAYDIUM_AMM_V4_INITIALIZE2_ACCOUNT_COUNT
+        candidates.append({
+            "venue": "Raydium AMM v4", "instruction": "initialize2",
+            "instruction_scope": scope, "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "pool_address": accounts[4] if len(accounts) > 4 else None,
+            "creator": accounts[17] if len(accounts) > 17 else None,
+            "base_mint": accounts[8] if len(accounts) > 8 else None,
+            "quote_mint": accounts[9] if len(accounts) > 9 else None,
+            "vault_0": accounts[10] if len(accounts) > 10 else None,
+            "vault_1": accounts[11] if len(accounts) > 11 else None,
+            "account_count": len(accounts),
+            "expected_account_count": RAYDIUM_AMM_V4_INITIALIZE2_ACCOUNT_COUNT,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "pool_state_verified": False,
+        })
+    return candidates
+
+
+def _decode_raydium_cpmm_pool_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != RAYDIUM_CPMM_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or len(data) != RAYDIUM_CPMM_INITIALIZE_DATA_LENGTH:
+            continue
+        if data[:8] != RAYDIUM_CPMM_INITIALIZE_DISCRIMINATOR:
+            continue
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) == RAYDIUM_CPMM_INITIALIZE_ACCOUNT_COUNT
+        candidates.append({
+            "venue": "Raydium CPMM", "instruction": "initialize",
+            "instruction_scope": scope, "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "pool_address": accounts[3] if len(accounts) > 3 else None,
+            "creator": accounts[0] if len(accounts) > 0 else None,
+            "base_mint": accounts[4] if len(accounts) > 4 else None,
+            "quote_mint": accounts[5] if len(accounts) > 5 else None,
+            "vault_0": accounts[10] if len(accounts) > 10 else None,
+            "vault_1": accounts[11] if len(accounts) > 11 else None,
+            "account_count": len(accounts),
+            "expected_account_count": RAYDIUM_CPMM_INITIALIZE_ACCOUNT_COUNT,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "pool_state_verified": False,
+        })
+    return candidates
+
+
 def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("RPC transaction response must be an object")
@@ -142,5 +218,7 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
         "logs": meta.get("logMessages") or [],
         "meta_err": meta.get("err"),
         "pump_swap_pool_creations": _decode_pumpswap_pool_creations(message, meta, raw_account_keys),
-        "decoder_scope": "generic metadata plus PumpSwap create_pool instruction recognition; pool state/TVL/age not verified",
+        "raydium_amm_v4_pool_creations": _decode_raydium_amm_v4_pool_creations(message, meta, raw_account_keys),
+        "raydium_cpmm_pool_creations": _decode_raydium_cpmm_pool_creations(message, meta, raw_account_keys),
+        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4, and Raydium CPMM pool-initialization instruction recognition; pool state/TVL/age not verified",
     }

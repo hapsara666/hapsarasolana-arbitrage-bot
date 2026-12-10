@@ -109,3 +109,16 @@ The transaction decoder recognizes PumpSwap `create_pool` instructions in outer 
 Reference: Pump.fun public PumpSwap IDL: https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump_amm.json
 
 The candidate pipeline report prints recognized PumpSwap `create_pool` instruction details. This is instruction-level recognition only. Output status `INSTRUCTION_CANDIDATE` does not prove the resulting pool account exists or verify vault balances, TVL, or age. The IDL/program can change; re-check it before relying on this decoder. Phoenix/OpenBook and other venue-specific decoders are not included.
+
+
+## Raydium pool initialization instruction decoder
+
+The read-only transaction decoder now recognizes:
+- Raydium AMM v4 `initialize2` (legacy one-byte tag 1, 26-byte instruction data, 21 accounts).
+- Raydium CPMM `Initialize` (Anchor discriminator `afaf6d1f0d989bed`, 32-byte instruction data, 20 accounts).
+
+It reports the pool, creator, token mints, and vault accounts using the documented account positions. It does not decode Raydium CPMM `InitializeWithPermission` yet. A recognized instruction is only an instruction candidate; it does not verify that the resulting pool exists or independently verify TVL, reserves, or age.
+
+References:
+- Raydium AMM v4 source: https://github.com/raydium-io/raydium-amm/blob/master/program/src/instruction.rs
+- Raydium CPMM official instruction reference: https://github.com/raydium-io/raydium-docs-v1/blob/main/products/cpmm/instructions.mdx

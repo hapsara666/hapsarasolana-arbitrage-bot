@@ -95,3 +95,6 @@ This mode is still read-only. It calls `getTransaction`; it never requests a wal
 `simulation/transaction_decoder.py` recognizes PumpSwap `create_pool` instructions in outer and inner transaction instructions. It checks the program ID, the public IDL discriminator, and the 18-account layout; it extracts pool (account 0), creator (2), base mint (3), and quote mint (4). It does not classify buy/sell instructions as pool creation.
 
 The candidate pipeline report displays recognized PumpSwap `create_pool` details. This is instruction-level recognition only. Pool account state, vault balances, TVL, and age are not independently verified. See the Pump.fun public IDL: https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump_amm.json.
+
+
+Raydium AMM v4 `initialize2` and Raydium CPMM `Initialize` instruction candidates are recognized by the read-only decoder. This does not independently verify pool account state, vault reserves, TVL, or age. See `simulation/README.md` for scope and references.

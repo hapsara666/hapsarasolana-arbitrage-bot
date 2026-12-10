@@ -58,4 +58,21 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertIn("PUMPSWAP CREATE_POOL: INSTRUCTION_CANDIDATE", output.getvalue())
         self.assertIn("pool= POOL", output.getvalue())
 
+
+    def test_report_displays_raydium_pool_candidates(self):
+        report = {"status": "DECODED_NOT_MATCHED", "message": "No indexer match",
+            "decoded": {"account_keys": [], "token_mints": [], "program_ids": [],
+                "raydium_amm_v4_pool_creations": [{"status": "INSTRUCTION_CANDIDATE",
+                    "pool_address": "AMM_POOL", "creator": "CREATOR", "base_mint": "M0",
+                    "quote_mint": "M1", "account_count": 21, "expected_account_count": 21}],
+                "raydium_cpmm_pool_creations": [{"status": "INSTRUCTION_CANDIDATE",
+                    "pool_address": "CPMM_POOL", "creator": "CREATOR", "base_mint": "M0",
+                    "quote_mint": "M1", "account_count": 20, "expected_account_count": 20}]}}
+        output = StringIO()
+        with redirect_stdout(output):
+            print_report(report)
+        self.assertIn("RAYDIUM AMM V4 INITIALIZE2: INSTRUCTION_CANDIDATE", output.getvalue())
+        self.assertIn("RAYDIUM CPMM INITIALIZE: INSTRUCTION_CANDIDATE", output.getvalue())
+
+
 if __name__=="__main__": unittest.main()

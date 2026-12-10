@@ -179,5 +179,78 @@ class TransactionDecoderTests(unittest.TestCase):
         self.assertEqual(candidate["status"], "ACCOUNT_COUNT_MISMATCH")
 
 
+    def test_decodes_raydium_amm_v4_initialize2(self):
+        from transaction_decoder import RAYDIUM_AMM_V4_PROGRAM_ID
+        accounts = [f"AMM{i}" for i in range(21)]
+        payload = {"result": {"transaction": {"signatures": ["amm-v4"],
+            "message": {"accountKeys": accounts + [RAYDIUM_AMM_V4_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 21, "accounts": list(range(21)),
+                    "data": _base58_encode(bytes([1]) + bytes(25))}]}},
+            "meta": {"err": None}}}
+        candidate = decode_transaction(payload)["raydium_amm_v4_pool_creations"][0]
+        self.assertEqual(candidate["pool_address"], "AMM4")
+        self.assertEqual(candidate["creator"], "AMM17")
+        self.assertEqual(candidate["base_mint"], "AMM8")
+        self.assertEqual(candidate["quote_mint"], "AMM9")
+        self.assertEqual(candidate["vault_0"], "AMM10")
+        self.assertEqual(candidate["vault_1"], "AMM11")
+        self.assertEqual(candidate["status"], "INSTRUCTION_CANDIDATE")
+
+    def test_rejects_non_initialize2_raydium_amm_v4_instruction(self):
+        from transaction_decoder import RAYDIUM_AMM_V4_PROGRAM_ID
+        payload = {"result": {"transaction": {"signatures": ["amm-v4-swap"],
+            "message": {"accountKeys": [RAYDIUM_AMM_V4_PROGRAM_ID, "POOL"],
+                "instructions": [{"programIdIndex": 0, "accounts": [1],
+                    "data": _base58_encode(bytes([9]) + bytes(25))}]}},
+            "meta": {"err": None}}}
+        self.assertEqual(decode_transaction(payload)["raydium_amm_v4_pool_creations"], [])
+
+    def test_decodes_raydium_cpmm_initialize(self):
+        from transaction_decoder import RAYDIUM_CPMM_PROGRAM_ID
+        discriminator = bytes([175, 175, 109, 31, 13, 152, 155, 237])
+        accounts = [f"CPMM{i}" for i in range(20)]
+        payload = {"result": {"transaction": {"signatures": ["cpmm"],
+            "message": {"accountKeys": accounts + [RAYDIUM_CPMM_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 20, "accounts": list(range(20)),
+                    "data": _base58_encode(discriminator + bytes(24))}]}},
+            "meta": {"err": None}}}
+        candidate = decode_transaction(payload)["raydium_cpmm_pool_creations"][0]
+        self.assertEqual(candidate["pool_address"], "CPMM3")
+        self.assertEqual(candidate["creator"], "CPMM0")
+        self.assertEqual(candidate["base_mint"], "CPMM4")
+        self.assertEqual(candidate["quote_mint"], "CPMM5")
+        self.assertEqual(candidate["vault_0"], "CPMM10")
+        self.assertEqual(candidate["vault_1"], "CPMM11")
+        self.assertEqual(candidate["status"], "INSTRUCTION_CANDIDATE")
+
+    def test_does_not_classify_raydium_cpmm_swap_as_initialize(self):
+        from transaction_decoder import RAYDIUM_CPMM_PROGRAM_ID
+        not_initialize = bytes([1, 2, 3, 4, 5, 6, 7, 8])
+        payload = {"result": {"transaction": {"signatures": ["cpmm-swap"],
+            "message": {"accountKeys": [RAYDIUM_CPMM_PROGRAM_ID, "POOL"],
+                "instructions": [{"programIdIndex": 0, "accounts": [1],
+                    "data": _base58_encode(not_initialize + bytes(24))}]}},
+            "meta": {"err": None}}}
+        self.assertEqual(decode_transaction(payload)["raydium_cpmm_pool_creations"], [])
+
+    def test_marks_raydium_wrong_account_counts(self):
+        from transaction_decoder import RAYDIUM_AMM_V4_PROGRAM_ID, RAYDIUM_CPMM_PROGRAM_ID
+        amm_accounts = [f"A{i}" for i in range(20)]
+        cpmm_accounts = [f"C{i}" for i in range(19)]
+        payload = {"result": {"transaction": {"signatures": ["wrong-counts"],
+            "message": {"accountKeys": amm_accounts + cpmm_accounts +
+                [RAYDIUM_AMM_V4_PROGRAM_ID, RAYDIUM_CPMM_PROGRAM_ID],
+                "instructions": [
+                    {"programIdIndex": 39, "accounts": list(range(20)),
+                     "data": _base58_encode(bytes([1]) + bytes(25))},
+                    {"programIdIndex": 40, "accounts": list(range(20, 39)),
+                     "data": _base58_encode(bytes([175, 175, 109, 31, 13, 152, 155, 237]) + bytes(24))}
+                ]}},
+            "meta": {"err": None}}}
+        out = decode_transaction(payload)
+        self.assertEqual(out["raydium_amm_v4_pool_creations"][0]["status"], "ACCOUNT_COUNT_MISMATCH")
+        self.assertEqual(out["raydium_cpmm_pool_creations"][0]["status"], "ACCOUNT_COUNT_MISMATCH")
+
+
 if __name__ == "__main__":
     unittest.main()
