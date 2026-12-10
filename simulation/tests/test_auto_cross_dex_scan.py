@@ -34,6 +34,31 @@ class AutoCrossDexScanTests(unittest.TestCase):
         self.assertEqual(candidates[0]["base_mint"], "MINT_A")
         self.assertEqual(unmapped, ["unknown"])
 
+    def test_distinct_source_ids_with_same_jupiter_label_are_not_quote_pairs(self):
+        pools = [
+            pool("meteora", address="M1"),
+            pool("meteora-dbc", address="M2"),
+        ]
+        candidates, unmapped = build_candidate_pairs(
+            pools, WSOL_MINT,
+            {"meteora": "Meteora", "meteora-dbc": "Meteora"},
+        )
+        self.assertEqual(candidates, [])
+        self.assertEqual(unmapped, [])
+
+    def test_distinct_source_ids_with_distinct_jupiter_labels_form_pair(self):
+        pools = [
+            pool("meteora", address="M1"),
+            pool("raydium", address="R1"),
+        ]
+        candidates, _ = build_candidate_pairs(
+            pools, WSOL_MINT,
+            {"meteora": "Meteora", "raydium": "Raydium"},
+        )
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["dex_id_a"], "meteora")
+        self.assertEqual(candidates[0]["dex_id_b"], "raydium")
+
     def test_validates_jupiter_labels_and_sorts_reports(self):
         resources = []
         for address, dex_id, price, tvl in [
