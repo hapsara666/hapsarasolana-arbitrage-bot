@@ -277,7 +277,7 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
             {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3)), SPL_TOKEN_PROGRAM_ID)},
         ]}
         with self.assertRaisesRegex(ValueError, "Vault A mint"):
-            decode_orca_snapshot(snap, pool, [tick])
+            decode_orca_snapshot(snap, pool, [tick], validate_vaults=True)
 
     def test_decodes_whirlpool_layout_and_adaptive_flag(self):
         decoded = decode_whirlpool_account(make_pool(adaptive=True))
