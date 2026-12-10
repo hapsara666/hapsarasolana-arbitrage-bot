@@ -220,12 +220,12 @@ def main():
         print(f"\n{item['status']} | {item['route']}")
         print(f"  Pool pair: {item['pool_pair']} | {item['pool_a_address']} / {item['pool_b_address']}")
         print(f"  Sources: {item['pool_a_sources']} / {item['pool_b_sources']}")
-        print(f"  Indexed TVL: \${item['pool_a_tvl_usd']:,.2f} / \${item['pool_b_tvl_usd']:,.2f}")
+        print(f"  Indexed TVL: ${item['pool_a_tvl_usd']:,.2f} / ${item['pool_b_tvl_usd']:,.2f}")
         if item["status"] == "QUOTE_UNAVAILABLE":
             print("  Reason:", item["message"])
         else:
             print(f"  Net profit estimate: {item['net_profit_quote']} quote tokens "
-                  f"(\${item['net_profit_usd_estimate']} USD)")
+                  f"(${item['net_profit_usd_estimate']} USD)")
             print(f"  Net margin: {item['net_margin_bps']} bps | Quote window: {item['quote_window_seconds']}s")
     print("\nDiscovery coverage:", result["coverage_note"])
     print("\nIMPORTANT: Jupiter routes are restricted to DEX labels, NOT these exact pool addresses.")
