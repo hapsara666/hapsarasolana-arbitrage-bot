@@ -17,6 +17,7 @@ from new_pool_scanner import eligible_pools
 from multi_source_pool_discovery import fetch_multi_source_pools
 
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+WSOL_MINT = "So11111111111111111111111111111111111111112"
 
 
 def parse_dex_map(value: str) -> dict[str, str]:
@@ -79,6 +80,7 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   max_age_seconds: float = 900, max_pairs: int = 5,
                   slippage_bps: int = 50, request_interval: float = 1.1,
                   quote_window_seconds: float = 20,
+                  quote_token_price_usd: Decimal | None = None,
                   pool_fetcher=fetch_multi_source_pools, labels_fetcher=fetch_dex_labels,
                   quote_scanner=scan_cross_dex_pair, seed_mints=None):
     if max_pairs < 1:
@@ -87,6 +89,12 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         raise ValueError("request_interval must be at least 1 second to avoid excessive quote requests")
     if quote_decimals < 0 or quote_decimals > 18:
         raise ValueError("quote_decimals must be between 0 and 18")
+    if quote_token_price_usd is None:
+        if quote_mint != USDC_MINT:
+            raise ValueError("Set quote_token_price_usd for non-USDC quote tokens; fee estimates must use the quote token's USD price")
+        quote_token_price_usd = Decimal("1")
+    if not quote_token_price_usd.is_finite() or quote_token_price_usd <= 0:
+        raise ValueError("quote_token_price_usd must be a finite positive value")
 
     labels_payload = labels_fetcher()
     if not isinstance(labels_payload, dict):
@@ -138,7 +146,10 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "shared_base_mints_across_mapped_dexes": shared_mints,
     }
     amount_raw = _to_raw(amount, quote_decimals)
-    model = CostModel(quote_decimals=quote_decimals)
+    model = CostModel(
+        quote_decimals=quote_decimals,
+        quote_token_price_usd=quote_token_price_usd,
+    )
     reports = []
     for candidate in candidates[:max_pairs]:
         results = quote_scanner(
@@ -177,6 +188,9 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "source_diagnostics": payload.get("source_diagnostics", {}),
         "filter_diagnostics": payload.get("filter_diagnostics", {}),
         "pool_diagnostics": pool_diagnostics,
+        "quote_mint": quote_mint,
+        "quote_decimals": quote_decimals,
+        "quote_token_price_usd": str(quote_token_price_usd),
         "unique_pool_count": payload.get("unique_pool_count", len(pools)),
         "coverage_note": payload.get("coverage_note", "Custom pool source adapter."),
         "reports": reports,
@@ -199,9 +213,14 @@ def main():
     parser = argparse.ArgumentParser(
         description="Automatically scan eligible pools and compare cross-DEX quotes (read-only)"
     )
-    parser.add_argument("--quote-mint", default=USDC_MINT)
-    parser.add_argument("--amount", type=_decimal_arg, default=Decimal("100"))
-    parser.add_argument("--quote-decimals", type=int, default=6)
+    parser.add_argument("--quote-mint", default=USDC_MINT,
+                        help="Starting/ending token mint (default: Solana USDC; use WSOL mint for SOL-quoted pools)")
+    parser.add_argument("--amount", type=_decimal_arg, default=Decimal("100"),
+                        help="Starting amount in human quote-token units")
+    parser.add_argument("--quote-decimals", type=int, default=6,
+                        help="Quote-token decimals (USDC=6, wrapped SOL=9)")
+    parser.add_argument("--quote-token-price-usd", type=_decimal_arg, default=None,
+                        help="Required for non-USDC quote tokens; used to convert USD cost estimates")
     parser.add_argument("--dex-map", required=True,
                         help="Explicit DEX ID/name=exact Jupiter label pairs, separated by semicolons")
     parser.add_argument("--seed-mints", default="",
@@ -222,6 +241,7 @@ def main():
         result = run_auto_scan(
             amount=args.amount, quote_mint=args.quote_mint,
             quote_decimals=args.quote_decimals, dex_map=mapping,
+            quote_token_price_usd=args.quote_token_price_usd,
             min_tvl_usd=args.min_tvl, max_age_seconds=args.max_age_minutes * 60,
             max_pairs=args.max_pairs, slippage_bps=args.slippage_bps,
             request_interval=args.request_interval,
@@ -233,6 +253,7 @@ def main():
 
     print("AUTOMATIC CROSS-DEX QUOTE SCANNER")
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
+    print(f"Quote mint: {result['quote_mint']} | decimals: {result['quote_decimals']} | price estimate: $"+result["quote_token_price_usd"])
     print(f"Unique pools after deduplication: {result['unique_pool_count']}")
     print(f"Eligible pools: {result['eligible_pool_count']}")
     if result["source_counts"]:
