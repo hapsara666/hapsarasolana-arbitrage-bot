@@ -32,7 +32,7 @@ def parse_dex_map(value: str) -> dict[str, str]:
             raise ValueError("DEX map keys and labels cannot be empty")
         key = source.casefold()
         if key in result:
-            raise ValueError(f"Duplicate GeckoTerminal DEX mapping: {source}")
+            raise ValueError(f"Duplicate source DEX mapping: {source}")
         result[key] = label
     if not result:
         raise ValueError("--dex-map must contain at least one explicit mapping")
@@ -46,9 +46,11 @@ def build_candidate_pairs(pools, quote_mint: str, dex_map: dict[str, str]):
     for pool in pools:
         if (pool.quote_mint or "") != quote_mint:
             continue
-        label = dex_map.get(pool.dex_id.casefold()) or dex_map.get(pool.dex.casefold())
+        dex_id = str(getattr(pool, "dex_id", "") or "").strip()
+        dex_name = str(getattr(pool, "dex", "") or "").strip()
+        label = dex_map.get(dex_id.casefold()) or dex_map.get(dex_name.casefold())
         if not label:
-            unmapped.add(f"{pool.dex_id} ({pool.dex})")
+            unmapped.add(f"{dex_id} ({dex_name})" if dex_name else dex_id or "unknown")
             continue
         key = (pool.base_mint, pool.quote_mint)
         groups[key].setdefault(label.casefold(), (label, pool))
