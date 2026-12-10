@@ -86,6 +86,8 @@ def build_orca_core_quote_input(
         })
 
     oracle = decoded_snapshot.get("oracle")
+    if pool.get("fee_tier_index_seed") != pool.get("tick_spacing") and oracle is None:
+        raise ValueError("Adaptive-fee snapshot requires its validated Oracle account")
     oracle_input = None
     if oracle is not None:
         oracle_input = {
