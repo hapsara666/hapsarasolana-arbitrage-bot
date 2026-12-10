@@ -5,7 +5,7 @@ This repository branch contains an offline swap estimator and a separate read-on
 ## Safety
 - The estimator uses synthetic sample data only.
 - The pool scanner makes read-only HTTPS requests to GeckoTerminal's public API.
-- No Solana RPC client, wallet, private key, transaction builder, signer, or sender is included in these Python tools.
+- The candidate-analysis module makes read-only Solana HTTPS RPC calls to fetch transaction metadata. No wallet, private key, transaction builder, signer, or sender is included.
 - No swaps or withdrawals are sent.
 - Price differences from the scanner are watchlist indicators, not executable arbitrage quotes or guaranteed profit.
 
@@ -78,8 +78,8 @@ python3 solana_rpc_websocket.py --programs 'Raydium CPMM=PROGRAM_ID,Orca=PROGRAM
 ```
 
 ### Important WebSocket limitations
-- This first WebSocket phase watches program logs and flags likely pool-creation transactions using log-text hints. It does **not** yet decode each DEX's instruction/account layout or reliably extract the pool address.
-- A log notification alone does not provide trustworthy pool TVL, token mint metadata, or pool age. The $200 TVL and 0–5 minute filters are therefore **not yet enforced by this WebSocket watcher**. Candidate transactions need a separate transaction/account decoder and on-chain balance checks before they can be filtered.
+- The watcher flags likely pool-creation transactions using log-text hints. With `--analyze-candidates`, a generic decoder extracts account keys and token mints, then tries an exact pool-address match against the indexer feed. It does **not** decode each DEX's instruction/account layout.
+- A log notification alone does not provide trustworthy pool TVL or pool age. With candidate analysis enabled, the $200 / 0–15 minute filters are applied to matched GeckoTerminal indexer records, not independently verified on-chain vault balances.
 - The watchlist includes pool programs and launch/bonding-curve programs; not every watched program represents a conventional AMM pool. Program IDs and log formats can evolve. Verify IDs against protocol documentation before changing them.
 - WebSocket subscriptions are near-real-time event notifications, not a guarantee that every new pool is captured. Provider retention, commitment level, reconnect gaps, rate limits, and protocol coverage matter.
 - This watcher never signs or sends a transaction, never accesses a wallet, and never performs withdrawals.
