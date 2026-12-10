@@ -1,0 +1,297 @@
+"""Multi-source, read-only Solana pool discovery.
+
+Sources are independent and best-effort:
+- GeckoTerminal new-pools indexer
+- Raydium API v3 pool list
+- DEX Screener token-pairs endpoint for tokens already discovered by the
+  other sources or explicitly supplied as seed mints.
+
+DEX Screener does not expose a chain-wide new-pool feed through its documented
+REST API; this adapter expands coverage around known token mints only.
+All source data is discovery metadata, not proof of on-chain pool state.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from new_pool_scanner import DiscoveredPool, parse_pool
+
+RAYDIUM_POOL_LIST_URL = "https://api-v3.raydium.io/pools/info/list"
+DEXSCREENER_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/"
+DEFAULT_QUOTE_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+DEFAULT_TIMEOUT_SECONDS = 15
+DEFAULT_DEXSCREENER_REQUEST_INTERVAL = 0.25
+
+
+def _get_json(url: str, timeout: int = DEFAULT_TIMEOUT_SECONDS) -> Any:
+    request = Request(url, headers={
+        "Accept": "application/json",
+        "User-Agent": "solana-arbitrage-readonly-discovery/1.0",
+    })
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code} from {url.split('/')[2]}") from exc
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Unable to retrieve valid JSON from {url.split('/')[2]}: {exc}") from exc
+
+
+def _timestamp_seconds(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if number > 10_000_000_000:
+            number /= 1000.0
+        return number if number > 0 else None
+    if isinstance(value, str):
+        try:
+            number = float(value)
+            if number > 10_000_000_000:
+                number /= 1000.0
+            return number if number > 0 else None
+        except ValueError:
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed.timestamp()
+            except ValueError:
+                return None
+    return None
+
+
+def _pool_age(value: Any, now: datetime | None = None) -> float | None:
+    timestamp = _timestamp_seconds(value)
+    if timestamp is None:
+        return None
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current.timestamp() - timestamp
+
+
+def _token_field(token: Any, field: str) -> str:
+    return str(token.get(field) or "") if isinstance(token, dict) else ""
+
+
+def _orient_pair(
+    mint_a: str, symbol_a: str, mint_b: str, symbol_b: str, quote_mint: str
+) -> tuple[str, str, str, str] | None:
+    if mint_a == quote_mint:
+        return mint_b, symbol_b, mint_a, symbol_a
+    if mint_b == quote_mint:
+        return mint_a, symbol_a, mint_b, symbol_b
+    return None
+
+
+def _as_pool(
+    *, dex: str, dex_id: str, address: str, pair: str,
+    base_mint: str, base_symbol: str, quote_mint: str, quote_symbol: str,
+    tvl: Any, created_at: Any, price: Any = None, now: datetime | None = None,
+) -> DiscoveredPool | None:
+    try:
+        tvl_value = float(tvl)
+    except (TypeError, ValueError):
+        return None
+    age = _pool_age(created_at, now)
+    if not address or not base_mint or not quote_mint or age is None or tvl_value < 0:
+        return None
+    try:
+        price_value = float(price) if price is not None else None
+        if price_value is not None and price_value <= 0:
+            price_value = None
+    except (TypeError, ValueError):
+        price_value = None
+    return DiscoveredPool(
+        dex=dex, dex_id=dex_id, address=address, pair=pair,
+        base_mint=base_mint, base_symbol=base_symbol or "UNKNOWN",
+        quote_symbol=quote_symbol or "UNKNOWN", tvl_usd=tvl_value,
+        age_seconds=age, base_price_usd=price_value,
+        quote_mint=quote_mint,
+    )
+
+
+def _extract_raydium_records(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or payload.get("success") is False:
+        raise RuntimeError("Raydium API returned an unsuccessful or invalid response")
+    data = payload.get("data")
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    if isinstance(data, dict):
+        for key in ("data", "list", "items", "pools"):
+            records = data.get(key)
+            if isinstance(records, list):
+                return [item for item in records if isinstance(item, dict)]
+    raise RuntimeError("Unexpected Raydium pool-list response shape")
+
+
+def fetch_raydium_pools(
+    *, quote_mint: str = DEFAULT_QUOTE_MINT, timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    now: datetime | None = None, page_size: int = 100,
+) -> list[DiscoveredPool]:
+    """Fetch the first liquidity-sorted Raydium API v3 pool page.
+
+    The list is not a complete feed of every newly-created pool. A usable
+    creation/open timestamp is required; unknown ages are deliberately skipped.
+    """
+    query = urlencode({
+        "poolType": "all", "poolSortField": "liquidity", "sortType": "desc",
+        "pageSize": min(max(int(page_size), 1), 1000), "page": 1,
+    })
+    payload = _get_json(RAYDIUM_POOL_LIST_URL + "?" + query, timeout)
+    pools = []
+    for item in _extract_raydium_records(payload):
+        mint_a, mint_b = item.get("mintA"), item.get("mintB")
+        oriented = _orient_pair(
+            _token_field(mint_a, "address"), _token_field(mint_a, "symbol"),
+            _token_field(mint_b, "address"), _token_field(mint_b, "symbol"),
+            quote_mint,
+        )
+        if not oriented:
+            continue
+        base_mint, base_symbol, actual_quote_mint, quote_symbol = oriented
+        pool = _as_pool(
+            dex="Raydium", dex_id="raydium",
+            address=str(item.get("id") or item.get("poolId") or ""),
+            pair=f"{base_symbol}/{quote_symbol}",
+            base_mint=base_mint, base_symbol=base_symbol,
+            quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
+            tvl=item.get("tvl"), created_at=item.get("openTime"),
+            price=item.get("price"), now=now,
+        )
+        if pool:
+            pools.append(pool)
+    return pools
+
+
+def fetch_dexscreener_token_pools(
+    token_mints: list[str], *, quote_mint: str = DEFAULT_QUOTE_MINT,
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    request_interval: float = DEFAULT_DEXSCREENER_REQUEST_INTERVAL,
+    now: datetime | None = None,
+) -> list[DiscoveredPool]:
+    """Expand known token mints to their indexed Solana pairs on all DEXes."""
+    if request_interval < 0:
+        raise ValueError("request_interval cannot be negative")
+    unique_mints = list(dict.fromkeys(
+        mint.strip() for mint in token_mints if isinstance(mint, str) and mint.strip()
+        and mint.strip() != quote_mint
+    ))
+    found: dict[str, DiscoveredPool] = {}
+    for index, mint in enumerate(unique_mints):
+        payload = _get_json(DEXSCREENER_TOKEN_PAIRS_URL + mint, timeout)
+        if not isinstance(payload, list):
+            raise RuntimeError("Unexpected DEX Screener token-pairs response shape")
+        for item in payload:
+            if not isinstance(item, dict) or str(item.get("chainId") or "").casefold() != "solana":
+                continue
+            base = item.get("baseToken") or {}
+            quote = item.get("quoteToken") or {}
+            oriented = _orient_pair(
+                _token_field(base, "address"), _token_field(base, "symbol"),
+                _token_field(quote, "address"), _token_field(quote, "symbol"),
+                quote_mint,
+            )
+            if not oriented:
+                continue
+            base_mint, base_symbol, actual_quote_mint, quote_symbol = oriented
+            liquidity = item.get("liquidity") or {}
+            pool = _as_pool(
+                dex=str(item.get("dexId") or "unknown"),
+                dex_id=str(item.get("dexId") or "unknown"),
+                address=str(item.get("pairAddress") or ""),
+                pair=f"{base_symbol}/{quote_symbol}",
+                base_mint=base_mint, base_symbol=base_symbol,
+                quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
+                tvl=liquidity.get("usd"), created_at=item.get("pairCreatedAt"),
+                price=item.get("priceUsd"), now=now,
+            )
+            if pool:
+                found.setdefault(pool.address, pool)
+        if index + 1 < len(unique_mints) and request_interval:
+            time.sleep(request_interval)
+    return list(found.values())
+
+
+def fetch_multi_source_pools(
+    *, quote_mint: str = DEFAULT_QUOTE_MINT, min_tvl_usd: float = 200,
+    max_age_seconds: float = 900, timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    seed_mints: list[str] | None = None, raydium_page_size: int = 100,
+    dexscreener_interval: float = DEFAULT_DEXSCREENER_REQUEST_INTERVAL,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Fetch all configured sources independently, dedupe by pool address, and filter.
+
+    A failed source is reported without discarding successful results from others.
+    """
+    source_pools: dict[str, list[DiscoveredPool]] = {}
+    source_errors: dict[str, str] = {}
+
+    try:
+        from new_pool_scanner import fetch_new_pools
+        payload = fetch_new_pools(timeout=timeout)
+        source_pools["GeckoTerminal"] = [
+            pool for resource in payload.get("data", [])
+            if (pool := __import__("new_pool_scanner").parse_pool(
+                resource, payload.get("included", []), now
+            )) is not None
+        ]
+    except Exception as exc:
+        source_errors["GeckoTerminal"] = str(exc)
+
+    try:
+        source_pools["Raydium API"] = fetch_raydium_pools(
+            quote_mint=quote_mint, timeout=timeout, now=now,
+            page_size=raydium_page_size,
+        )
+    except Exception as exc:
+        source_errors["Raydium API"] = str(exc)
+
+    seeds = list(seed_mints or [])
+    for pool_list in source_pools.values():
+        for pool in pool_list:
+            seeds.append(pool.base_mint)
+    try:
+        source_pools["DEX Screener"] = fetch_dexscreener_token_pools(
+            seeds, quote_mint=quote_mint, timeout=timeout,
+            request_interval=dexscreener_interval, now=now,
+        )
+    except Exception as exc:
+        source_errors["DEX Screener"] = str(exc)
+
+    deduped: dict[str, DiscoveredPool] = {}
+    provenance: dict[str, list[str]] = {}
+    source_counts = {}
+    for source, pools in source_pools.items():
+        source_counts[source] = len(pools)
+        for pool in pools:
+            if pool.address not in deduped:
+                deduped[pool.address] = pool
+            provenance.setdefault(pool.address, []).append(source)
+
+    eligible = [
+        pool for pool in deduped.values()
+        if pool.tvl_usd >= min_tvl_usd and 0 <= pool.age_seconds <= max_age_seconds
+    ]
+    eligible.sort(key=lambda pool: pool.age_seconds)
+    return {
+        "pools": eligible,
+        "source_counts": source_counts,
+        "source_errors": source_errors,
+        "unique_pool_count": len(deduped),
+        "eligible_pool_count": len(eligible),
+        "source_provenance": provenance,
+        "coverage_note": (
+            "Expanded multi-source coverage, not every Solana pool. Raydium API is "
+            "liquidity-sorted and paginated; DEX Screener REST expansion is limited "
+            "to tokens discovered by other sources or supplied as seed mints."
+        ),
+    }
