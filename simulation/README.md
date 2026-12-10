@@ -466,12 +466,43 @@ together at one final RPC context slot. It verifies:
 - Positive reserves after subtracting the on-chain need_take_pnl counters.
 - The enum-based AMM status and pool_open_time gate.
 
-**Important:** this first AMM v4 stage verifies pool state and reserves but
-intentionally does **not** emit local swap quotes. AMM v4's fee/PnL rounding
-path must be implemented and tested against protocol behavior before the
-scanner can use it as a quote source. Token-2022 is not accepted by this
-adapter. No OpenBook reserve contribution is assumed; the current Raydium
-documentation describes the OpenBook dependency as removed.
+The adapter now enables a read-only local exact-in quote after all account,
+status, open-time, and freshness checks pass. The quote follows the on-chain
+SwapBaseIn path: calculate the gross swap fee with ceiling division using the
+pool's exact swap_fee_numerator / swap_fee_denominator, subtract it from input,
+then calculate constant-product output with integer division rounded down.
+Both reserve sides first subtract their on-chain need_take_pnl counters. The
+PnL-share fraction is retained as verified pool metadata; it is not charged as
+a second input fee by the SwapBaseIn path. No OpenBook reserve contribution is
+assumed. Token-2022 remains unsupported.
+
+Example (after obtaining a verified result from fetch_raydium_amm_v4_snapshot):
+
+```python
+from raydium_amm_v4_snapshot import (
+    fetch_raydium_amm_v4_snapshot,
+    quote_raydium_amm_v4_exact_in,
+)
+
+verified = fetch_raydium_amm_v4_snapshot(
+    pool_address="RAYDIUM_AMM_V4_POOL_ADDRESS",
+    commitment="confirmed",
+)
+quote = quote_raydium_amm_v4_exact_in(
+    verified,
+    input_mint=verified["pool_state"]["base_mint"],
+    output_mint=verified["pool_state"]["quote_mint"],
+    amount_in_raw=100_000_000,
+    current_slot=verified["current_slot"],
+)
+print(quote["output_amount_raw"], quote["pool_fee_raw"])
+```
+
+This is a single-pool mathematical quote, not a complete transaction or a
+two-pool arbitrage cycle. It does not account for transaction contention,
+compute limits, transfer hooks, Token-2022 extensions, or state changes after
+the snapshot. No wallet, instruction builder, signer, transaction sender, or
+withdrawal is used.
 
 The new tests cover state decoding, fee fields, PDA derivation, mint/vault
 validation, PnL-adjusted reserves, status gating, stale snapshots, and the
