@@ -36,8 +36,10 @@ def verify_vault_response(
     parsed_vaults = []
     for account in values:
         data = account.get("data") if isinstance(account, dict) else None
-        parsed = data.get("parsed") if isinstance(data, dict) else None
-        program = data.get("program") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return {"status": "VAULT_NOT_PARSED_TOKEN_ACCOUNT", "vaults": []}
+        program = data.get("program")
+        parsed = data.get("parsed")
         if program not in ("spl-token", "spl-token-2022"):
             return {"status": "VAULT_NOT_SPL_TOKEN_ACCOUNT", "vaults": []}
         if not isinstance(parsed, dict) or parsed.get("type") != "account":
@@ -85,7 +87,7 @@ def verify_vault_response(
         return {
             "status": "ONCHAIN_VAULTS_VERIFIED",
             "vaults": parsed_vaults,
-            "estimated_tvl_usd": format(total_usd, "f"),
+            "estimated_tvl_usd": format(total_usd.normalize(), "f"),
             "usd_estimate_source": "on-chain token balances multiplied by external indexed token prices",
         }
     return {
