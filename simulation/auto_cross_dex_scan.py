@@ -19,6 +19,10 @@ from decimal import Decimal, InvalidOperation
 from cross_dex_arb import CostModel, fetch_dex_labels, scan_cross_dex_pair, _to_raw, WSOL_MINT
 from local_quote_engine import quote_exact_in
 from raydium_cpmm_snapshot import fetch_raydium_cpmm_snapshot, to_raydium_cpmm_quote_snapshot
+from raydium_amm_v4_snapshot import (
+    fetch_raydium_amm_v4_snapshot,
+    quote_raydium_amm_v4_exact_in,
+)
 from new_pool_scanner import eligible_pools
 from multi_source_pool_discovery import fetch_multi_source_pools
 
@@ -138,7 +142,8 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   quote_scanner=scan_cross_dex_pair, seed_mints=None,
                   min_token_decimals: int = 6, max_token_decimals: int = 9,
                   token_decimals_fetcher=fetch_mint_decimals,
-                  raydium_snapshot_fetcher=None):
+                  raydium_snapshot_fetcher=None,
+                  raydium_amm_v4_snapshot_fetcher=None):
     if max_pairs < 1:
         raise ValueError("max_pairs must be at least 1")
     if not (0 <= min_token_decimals <= max_token_decimals <= 18):
@@ -271,10 +276,14 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
     # If an RPC endpoint is configured, verify selected Raydium pools with
     # the protocol-aware CPMM adapter. Tests and callers may inject a fetcher.
     snapshot_fetcher = raydium_snapshot_fetcher
-    if snapshot_fetcher is None and os.environ.get("SOLANA_RPC_URL"):
-        snapshot_fetcher = fetch_raydium_cpmm_snapshot
+    amm_v4_snapshot_fetcher = raydium_amm_v4_snapshot_fetcher
+    if os.environ.get("SOLANA_RPC_URL"):
+        if snapshot_fetcher is None:
+            snapshot_fetcher = fetch_raydium_cpmm_snapshot
+        if amm_v4_snapshot_fetcher is None:
+            amm_v4_snapshot_fetcher = fetch_raydium_amm_v4_snapshot
     raydium_local_quotes = {}
-    if snapshot_fetcher is not None:
+    if snapshot_fetcher is not None or amm_v4_snapshot_fetcher is not None:
         seen_raydium_pools = set()
         for candidate in selected_candidates:
             for pool in (candidate["pool_a"], candidate["pool_b"]):
@@ -285,37 +294,75 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                 if pool.address in seen_raydium_pools:
                     continue
                 seen_raydium_pools.add(pool.address)
-                try:
-                    verification = snapshot_fetcher(
-                        pool.address,
-                        expected_mints=(pool.base_mint, pool.quote_mint),
-                    )
-                    quote_pool = to_raydium_cpmm_quote_snapshot(verification, dex_id="raydium")
-                    current_slot = verification.get("current_slot")
-                    if not isinstance(current_slot, int) or isinstance(current_slot, bool):
-                        raise ValueError("Raydium adapter did not return a validated current slot")
-                    local_quote = quote_exact_in(
-                        quote_pool, WSOL_MINT, pool.base_mint, amount_raw,
-                        current_slot=current_slot,
-                    )
-                    raydium_local_quotes[pool.address] = {
-                        "status": "RAYDIUM_CPMM_LOCAL_QUOTE_OK",
-                        "verification_status": verification.get("status"),
-                        "context_slot": verification.get("context_slot"),
-                        "current_slot": current_slot,
-                        "local_quote": local_quote,
-                        "pool_address": pool.address,
-                        "simulation_only": True,
-                        "transactions_sent": False,
-                    }
-                except Exception as exc:
-                    raydium_local_quotes[pool.address] = {
-                        "status": "RAYDIUM_CPMM_LOCAL_QUOTE_UNAVAILABLE",
-                        "pool_address": pool.address,
-                        "reason": str(exc),
-                        "simulation_only": True,
-                        "transactions_sent": False,
-                    }
+                expected_mints = (pool.base_mint, pool.quote_mint)
+                current_slot = None
+                cpmm_error = None
+                if snapshot_fetcher is not None:
+                    try:
+                        verification = snapshot_fetcher(
+                            pool.address, expected_mints=expected_mints,
+                        )
+                        quote_pool = to_raydium_cpmm_quote_snapshot(
+                            verification, dex_id="raydium",
+                        )
+                        current_slot = verification.get("current_slot")
+                        if not isinstance(current_slot, int) or isinstance(current_slot, bool):
+                            raise ValueError("Raydium CPMM adapter did not return a validated current slot")
+                        local_quote = quote_exact_in(
+                            quote_pool, WSOL_MINT, pool.base_mint, amount_raw,
+                            current_slot=current_slot,
+                        )
+                        raydium_local_quotes[pool.address] = {
+                            "status": "RAYDIUM_CPMM_LOCAL_QUOTE_OK",
+                            "protocol": "raydium-cpmm",
+                            "verification_status": verification.get("status"),
+                            "context_slot": verification.get("context_slot"),
+                            "current_slot": current_slot,
+                            "local_quote": local_quote,
+                            "pool_address": pool.address,
+                            "simulation_only": True,
+                            "transactions_sent": False,
+                        }
+                        continue
+                    except Exception as exc:
+                        cpmm_error = str(exc)
+                if amm_v4_snapshot_fetcher is not None:
+                    try:
+                        verification = amm_v4_snapshot_fetcher(
+                            pool.address, expected_mints=expected_mints,
+                        )
+                        current_slot = verification.get("current_slot")
+                        if not isinstance(current_slot, int) or isinstance(current_slot, bool):
+                            raise ValueError("Raydium AMM v4 adapter did not return a validated current slot")
+                        local_quote = quote_raydium_amm_v4_exact_in(
+                            verification, WSOL_MINT, pool.base_mint, amount_raw,
+                            current_slot=current_slot,
+                        )
+                        raydium_local_quotes[pool.address] = {
+                            "status": "RAYDIUM_AMM_V4_LOCAL_QUOTE_OK",
+                            "protocol": "raydium-amm-v4",
+                            "verification_status": verification.get("status"),
+                            "context_slot": verification.get("context_slot"),
+                            "current_slot": current_slot,
+                            "local_quote": local_quote,
+                            "pool_address": pool.address,
+                            "fallback_from_cpmm_error": cpmm_error,
+                            "simulation_only": True,
+                            "transactions_sent": False,
+                        }
+                        continue
+                    except Exception as exc:
+                        amm_v4_error = str(exc)
+                else:
+                    amm_v4_error = "Raydium AMM v4 adapter is not configured"
+                raydium_local_quotes[pool.address] = {
+                    "status": "RAYDIUM_LOCAL_QUOTE_UNAVAILABLE",
+                    "pool_address": pool.address,
+                    "cpmm_reason": cpmm_error or "Raydium CPMM adapter is not configured",
+                    "amm_v4_reason": amm_v4_error,
+                    "simulation_only": True,
+                    "transactions_sent": False,
+                }
 
     for candidate in selected_candidates:
         results = quote_scanner(
@@ -369,11 +416,23 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
             item.get("status") == "RAYDIUM_CPMM_LOCAL_QUOTE_OK"
             for item in raydium_local_quotes.values()
         ),
-        "raydium_cpmm_local_quotes": raydium_local_quotes,
-        "raydium_cpmm_integration_note": (
-            "Selected Raydium pools are verified with the protocol-aware CPMM adapter when SOLANA_RPC_URL is configured. "
-            "Local previews are single-pool exact-in quotes; cross-DEX local cycle simulation still requires a verified "
-            "quote snapshot from the other venue. Jupiter routes remain DEX-label restricted, not exact-pool restricted."
+        "raydium_amm_v4_local_quote_count": sum(
+            item.get("status") == "RAYDIUM_AMM_V4_LOCAL_QUOTE_OK"
+            for item in raydium_local_quotes.values()
+        ),
+        "raydium_local_quote_count": sum(
+            item.get("status") in {
+                "RAYDIUM_CPMM_LOCAL_QUOTE_OK",
+                "RAYDIUM_AMM_V4_LOCAL_QUOTE_OK",
+            }
+            for item in raydium_local_quotes.values()
+        ),
+        "raydium_local_quotes": raydium_local_quotes,
+        "raydium_local_quote_integration_note": (
+            "Selected Raydium pools are tried with the protocol-aware CPMM adapter, then the AMM v4 adapter when configured. "
+            "Each successful result is a single-pool exact-in preview tied to the exact pool address and verified snapshot. "
+            "This is not a two-pool local arbitrage cycle; cross-DEX cycle simulation still requires a verified quote snapshot "
+            "from the other venue. Jupiter routes remain DEX-label restricted, not exact-pool restricted."
         ),
         "reports": reports,
         "transactions_sent": False,
