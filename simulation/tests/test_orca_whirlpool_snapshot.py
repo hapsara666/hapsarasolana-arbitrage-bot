@@ -444,6 +444,51 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not contiguous"):
             decode_orca_snapshot(snap, pool, [current, distant])
 
+    def test_snapshot_accepts_missing_noncurrent_array_as_uninitialized(self):
+        pool = addr(key32(7))
+        current = addr(key32(8))
+        missing = addr(key32(9))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": current, "exists": True, "account": account(make_tick_array(key32(7), start=0))},
+            {"address": missing, "exists": False, "account": None},
+        ]}
+        result = decode_orca_snapshot(
+            snap, pool, [current, missing],
+            tick_array_start_indexes=[0, 5632],
+        )
+        self.assertEqual([x["start_tick_index"] for x in result["tick_arrays"]], [0, 5632])
+        self.assertTrue(result["tick_arrays"][0]["account_exists"])
+        self.assertFalse(result["tick_arrays"][1]["account_exists"])
+        self.assertFalse(any(tick["initialized"] for tick in result["tick_arrays"][1]["ticks"]))
+
+    def test_snapshot_rejects_missing_current_tick_array(self):
+        pool = addr(key32(7))
+        current = addr(key32(8))
+        next_array = addr(key32(9))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": current, "exists": False, "account": None},
+            {"address": next_array, "exists": True, "account": account(make_tick_array(key32(7), start=5632))},
+        ]}
+        with self.assertRaisesRegex(ValueError, "Current Whirlpool tick array"):
+            decode_orca_snapshot(
+                snap, pool, [current, next_array],
+                tick_array_start_indexes=[0, 5632],
+            )
+
+    def test_snapshot_rejects_missing_array_without_exact_start_index(self):
+        pool = addr(key32(7))
+        current = addr(key32(8))
+        missing = addr(key32(9))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": current, "exists": True, "account": account(make_tick_array(key32(7), start=0))},
+            {"address": missing, "exists": False, "account": None},
+        ]}
+        with self.assertRaisesRegex(ValueError, "exact derived start indexes"):
+            decode_orca_snapshot(snap, pool, [current, missing])
+
     def test_rejects_unaligned_tick_array_start(self):
         pool = addr(key32(7))
         tick = addr(key32(8))
