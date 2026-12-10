@@ -24,6 +24,10 @@ from solana_account_snapshot import (
     fetch_account_snapshot,
     fetch_current_slot,
 )
+from local_quote_engine import (
+    ConstantProductPoolSnapshot,
+    quote_exact_in,
+)
 
 SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 PDA_MARKER = b"ProgramDerivedAddress"
@@ -199,11 +203,10 @@ def build_raydium_amm_v4_snapshot(
     else:
         status_reason = None
 
-    # Verification is useful, but no quote is emitted until the protocol's
-    # exact fee/PnL rounding path is implemented and independently tested.
-    quote_reason = status_reason or (
-        "AMM v4 exact swap fee and PnL rounding are not yet enabled in the local quote engine"
-    )
+    # SwapBaseIn charges ceil(amount_in * fee_num / fee_den), then applies
+    # constant-product output rounding down to reserves that already exclude
+    # need_take_pnl. The PnL-share fraction is not a second input fee here.
+    quote_reason = status_reason
     return {
         "status": "RAYDIUM_AMM_V4_ACCOUNTS_VERIFIED",
         "pool_address": pool_address,
@@ -225,12 +228,97 @@ def build_raydium_amm_v4_snapshot(
             "pnl_numerator": pool["pnl_numerator"],
             "pnl_denominator": pool["pnl_denominator"],
         },
-        "quote_eligible": False,
+        "quote_eligible": quote_reason is None,
         "quote_block_reason": quote_reason,
         "read_only": True,
         "simulation_only": True,
         "transactions_sent": False,
     }
+
+
+def to_raydium_amm_v4_quote_snapshot(
+    verification: dict[str, Any],
+) -> ConstantProductPoolSnapshot:
+    """Convert a fully verified, quote-eligible AMM v4 result to local quote input."""
+    if not isinstance(verification, dict) or verification.get("status") != "RAYDIUM_AMM_V4_ACCOUNTS_VERIFIED":
+        raise ValueError("A verified Raydium AMM v4 account snapshot is required")
+    if verification.get("quote_eligible") is not True:
+        raise ValueError(
+            verification.get("quote_block_reason")
+            or "Raydium AMM v4 snapshot is not quote-eligible"
+        )
+    if verification.get("read_only") is not True or verification.get("transactions_sent") is not False:
+        raise ValueError("Raydium AMM v4 quote input must be explicitly read-only")
+
+    pool = verification.get("pool_state")
+    mints = verification.get("mints")
+    reserves = verification.get("pnl_adjusted_reserves_raw")
+    fee = verification.get("fee_model")
+    if not all(isinstance(value, dict) for value in (pool, reserves, fee)):
+        raise ValueError("Raydium AMM v4 quote snapshot fields are incomplete")
+    if not isinstance(mints, list) or len(mints) != 2 or not all(isinstance(item, dict) for item in mints):
+        raise ValueError("Raydium AMM v4 quote snapshot must contain two verified mints")
+    base_mint, quote_mint = mints[0].get("mint"), mints[1].get("mint")
+    if not isinstance(base_mint, str) or not isinstance(quote_mint, str) or base_mint == quote_mint:
+        raise ValueError("Raydium AMM v4 verified mint identities are invalid")
+
+    base_raw, quote_raw = reserves.get("base"), reserves.get("quote")
+    if not all(isinstance(value, str) and value.isdigit() for value in (base_raw, quote_raw)):
+        raise ValueError("Raydium AMM v4 PnL-adjusted reserves must be integer strings")
+    fee_num = fee.get("swap_fee_numerator")
+    fee_den = fee.get("swap_fee_denominator")
+    if (
+        not isinstance(fee_num, int) or isinstance(fee_num, bool) or fee_num < 0
+        or not isinstance(fee_den, int) or isinstance(fee_den, bool) or fee_den <= 0
+        or fee_num >= fee_den
+    ):
+        raise ValueError("Raydium AMM v4 exact swap fee fraction is invalid")
+
+    context_slot = verification.get("context_slot")
+    pool_address = verification.get("pool_address")
+    if not isinstance(context_slot, int) or isinstance(context_slot, bool) or context_slot < 1:
+        raise ValueError("Raydium AMM v4 context slot is invalid")
+    if not isinstance(pool_address, str) or not pool_address.strip():
+        raise ValueError("Raydium AMM v4 pool address is required")
+
+    return ConstantProductPoolSnapshot(
+        pool_address=pool_address,
+        dex_id="raydium-amm-v4",
+        mint_a=base_mint,
+        mint_b=quote_mint,
+        reserve_a_raw=int(base_raw),
+        reserve_b_raw=int(quote_raw),
+        decimals_a=pool.get("coin_decimals"),
+        decimals_b=pool.get("pc_decimals"),
+        fee_bps=0,
+        context_slot=context_slot,
+        fee_rate_numerator=fee_num,
+        fee_rate_denominator=fee_den,
+    )
+
+
+def quote_raydium_amm_v4_exact_in(
+    verification: dict[str, Any],
+    input_mint: str,
+    output_mint: str,
+    amount_in_raw: int,
+    current_slot: int,
+    max_slot_lag: int = 150,
+) -> dict[str, Any]:
+    """Quote one exact-in AMM v4 swap using the on-chain fee and reserve rules."""
+    if not isinstance(amount_in_raw, int) or isinstance(amount_in_raw, bool) or not 1 <= amount_in_raw <= 2**64 - 1:
+        raise ValueError("AMM v4 amount_in_raw must fit a positive u64")
+    snapshot = to_raydium_amm_v4_quote_snapshot(verification)
+    quote = quote_exact_in(
+        snapshot, input_mint, output_mint, amount_in_raw, current_slot, max_slot_lag,
+    )
+    quote["quote_method"] = "raydium_amm_v4_swap_base_in_integer_math"
+    quote["reserve_basis"] = "vault_balance_minus_need_take_pnl"
+    quote["fee_rounding"] = "ceiling"
+    quote["output_rounding"] = "floor"
+    quote["simulation_only"] = True
+    quote["transactions_sent"] = False
+    return quote
 
 
 def fetch_raydium_amm_v4_snapshot(
