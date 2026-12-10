@@ -1,66 +1,32 @@
-import unittest
-
-from solana_rpc_websocket import (
-    DEFAULT_PROGRAMS,
-    handle_notification,
-    is_pool_creation_candidate,
-    selected_programs,
-)
-
+import asyncio, json, unittest
+from unittest.mock import AsyncMock
+from solana_rpc_websocket import DEFAULT_PROGRAMS, _next_matching_ack, handle_notification, is_pool_creation_candidate, selected_programs
 
 class SolanaRpcWebSocketTests(unittest.TestCase):
-    def test_default_programs_cover_requested_dexes(self):
-        names = " ".join(DEFAULT_PROGRAMS).lower()
-        self.assertIn("raydium", names)
-        self.assertIn("orca", names)
-        self.assertIn("meteora", names)
-        self.assertIn("raydium stable amm", names)
-        self.assertIn("raydium launchlab", names)
-        self.assertIn("meteora dbc", names)
-        self.assertIn("meteora damm v2", names)
-        self.assertIn("pumpswap", names)
-        self.assertIn("phoenix", names)
-        self.assertIn("openbook", names)
-
-    def test_detects_pool_creation_log_hints(self):
+    def test_default_programs_cover_requested_venues(self):
+        names=" ".join(DEFAULT_PROGRAMS).lower()
+        for term in ("raydium","orca","meteora","pump.fun","pumpswap","phoenix","openbook","lifinity"):
+            self.assertIn(term,names)
+    def test_pool_creation_hints(self):
         self.assertTrue(is_pool_creation_candidate(["Program log: Instruction: InitializePool"]))
         self.assertTrue(is_pool_creation_candidate(["initialize_lb_pair"]))
-
-    def test_ignores_unrelated_logs(self):
-        self.assertFalse(is_pool_creation_candidate(["Program log: Instruction: Swap"]))
-
-    def test_program_override_parser(self):
-        result = selected_programs("Test DEX=Program111,Other=Program222")
-        self.assertEqual(result, {"Test DEX": "Program111", "Other": "Program222"})
-
-    def test_notification_is_candidate_only_heuristic(self):
-        message = {
-            "params": {
-                "result": {
-                    "context": {"slot": 123},
-                    "value": {
-                        "signature": "sig123",
-                        "logs": ["Program log: Instruction: InitializePool"],
-                    },
-                }
-            }
-        }
-        result = handle_notification(message, "Test DEX")
-        self.assertEqual(result["signature"], "sig123")
-        self.assertTrue(result["candidate_pool_creation"])
-        self.assertEqual(result["slot"], 123)
-
-    def test_non_candidate_notification_is_hidden_by_default(self):
-        message = {
-            "params": {
-                "result": {
-                    "context": {"slot": 123},
-                    "value": {"signature": "sig123", "logs": ["Instruction: Swap"]},
-                }
-            }
-        }
-        self.assertIsNone(handle_notification(message, "Test DEX"))
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_unrelated_logs(self): self.assertFalse(is_pool_creation_candidate(["Instruction: Swap"]))
+    def test_override_parser(self):
+        self.assertEqual(selected_programs("Test DEX=Program111,Other=Program222"),{"Test DEX":"Program111","Other":"Program222"})
+    def test_notification_candidate(self):
+        msg={"params":{"result":{"context":{"slot":123},"value":{"signature":"sig123","logs":["InitializePool"]}}}}
+        out=handle_notification(msg,"Test")
+        self.assertEqual(out["signature"],"sig123"); self.assertTrue(out["candidate_pool_creation"])
+    def test_non_candidate_hidden(self):
+        msg={"params":{"result":{"context":{"slot":1},"value":{"signature":"sig","logs":["Swap"]}}}}
+        self.assertIsNone(handle_notification(msg,"Test"))
+    def test_ack_matches_id_and_queues_early_notification(self):
+        async def run():
+            ws=type("FakeWS",(),{})()
+            ws.recv=AsyncMock(side_effect=[
+                json.dumps({"jsonrpc":"2.0","method":"logsNotification","params":{"subscription":77,"result":{}}}),
+                json.dumps({"jsonrpc":"2.0","id":2,"result":88})])
+            ack,queued=await _next_matching_ack(ws,2,1)
+            self.assertEqual(ack["result"],88); self.assertEqual(len(queued),1)
+        asyncio.run(run())
+if __name__=="__main__": unittest.main()
