@@ -67,7 +67,8 @@ class AutoCrossDexScanTests(unittest.TestCase):
             dex_map={"raydium": "Raydium", "orca": "Orca V2"},
             pool_fetcher=lambda **kwargs: {"data": resources, "included": included},
             labels_fetcher=lambda: {"program1": "Raydium", "program2": "Orca V2"},
-            quote_scanner=quote_scanner, request_interval=1.1)
+            quote_scanner=quote_scanner, request_interval=1.1,
+            token_decimals_fetcher=lambda mints: {"A": 6})
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0][1], "A")
         self.assertEqual(calls[0][0][2], 100_000_000_000)
@@ -92,10 +93,29 @@ class AutoCrossDexScanTests(unittest.TestCase):
             labels_fetcher=lambda: {"p1": "Raydium", "p2": "Orca V2"},
             quote_scanner=lambda *args, **kwargs: captured.append((args, kwargs)) or [],
             request_interval=1.1,
+            token_decimals_fetcher=lambda mints: {"MINT_A": 9},
         )
         self.assertEqual(captured[0][0][2], 1_000_000_000)
         self.assertEqual(captured[0][1]["cost_model"].total_quote_raw(), 50_000)
         self.assertEqual(result["quote_decimals"], 9)
+
+    def test_base_token_decimal_filter_accepts_six_through_nine(self):
+        pools = [pool("raydium", base="MINT6"), pool("orca", base="MINT9"),
+                 pool("meteora", base="MINT5"), pool("pump", base="MINT10"),
+                 pool("unknown", base="MINT_UNKNOWN")]
+        result = run_auto_scan(
+            amount=Decimal("0.1"), quote_mint=WSOL_MINT, quote_decimals=9,
+            dex_map={"raydium": "Raydium", "orca": "Orca V2",
+                     "meteora": "Meteora", "pump": "Pump.fun", "unknown": "Raydium"},
+            pool_fetcher=lambda **kwargs: {"pools": pools, "source_counts": {}, "source_errors": {}},
+            labels_fetcher=lambda: {"a": "Raydium", "b": "Orca V2", "c": "Meteora", "d": "Pump.fun"},
+            token_decimals_fetcher=lambda mints: {"MINT6": 6, "MINT9": 9, "MINT5": 5, "MINT10": 10},
+            quote_scanner=lambda *args, **kwargs: [], request_interval=1.1,
+        )
+        self.assertEqual(result["eligible_pool_count"], 2)
+        self.assertEqual(result["pool_diagnostics"]["token_decimal_counts"], {5: 1, 6: 1, 9: 1, 10: 1})
+        self.assertEqual(result["pool_diagnostics"]["excluded_unknown_token_decimals"], 1)
+        self.assertEqual(result["pool_diagnostics"]["excluded_out_of_range_token_decimals"], 2)
 
     def test_non_wsol_quote_is_rejected(self):
         with self.assertRaises(ValueError):
