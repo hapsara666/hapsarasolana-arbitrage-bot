@@ -225,6 +225,18 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
         self.assertEqual(len(fetch.call_args_list[1].args[0]), 6)
         self.assertEqual(result["final_context_slot"], 500)
 
+    def test_fetch_automatically_reads_current_slot_when_not_supplied(self):
+        with patch("raydium_cpmm_snapshot.fetch_account_snapshot", side_effect=self.fake_fetch):
+            with patch("raydium_cpmm_snapshot.fetch_current_slot", return_value=501) as current_slot:
+                result = fetch_raydium_cpmm_snapshot(
+                    self.pool_address, (self.mint_0, self.mint_1), "https://rpc.invalid"
+                )
+        current_slot.assert_called_once_with(
+            rpc_url="https://rpc.invalid", commitment="confirmed"
+        )
+        self.assertTrue(result["quote_eligible"])
+        self.assertEqual(result["current_slot"], 501)
+
     def test_rejects_expected_mint_mismatch(self):
         snapshot = self.fake_fetch(list(self.accounts))
         with self.assertRaisesRegex(ValueError, "expected indexed"):
