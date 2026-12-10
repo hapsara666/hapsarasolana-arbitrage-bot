@@ -155,6 +155,33 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         self.assertEqual(result["context_slot"], 500)
         self.assertFalse(result["quote_eligible"])
 
+    def test_sorts_contiguous_tick_arrays_for_core_quote_sequence(self):
+        pool = addr(key32(7))
+        lower = addr(key32(8))
+        current = addr(key32(9))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": lower, "exists": True, "account": account(make_tick_array(key32(7), start=0))},
+            {"address": current, "exists": True, "account": account(make_tick_array(key32(7), start=5632))},
+        ]}
+        result = decode_orca_snapshot(snap, pool, [current, lower])
+        self.assertEqual(
+            [item["start_tick_index"] for item in result["tick_arrays"]],
+            [0, 5632],
+        )
+
+    def test_rejects_gapped_tick_array_sequence(self):
+        pool = addr(key32(7))
+        current = addr(key32(8))
+        distant = addr(key32(9))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": current, "exists": True, "account": account(make_tick_array(key32(7), start=0))},
+            {"address": distant, "exists": True, "account": account(make_tick_array(key32(7), start=11264))},
+        ]}
+        with self.assertRaisesRegex(ValueError, "not contiguous"):
+            decode_orca_snapshot(snap, pool, [current, distant])
+
     def test_rejects_unaligned_tick_array_start(self):
         pool = addr(key32(7))
         tick = addr(key32(8))
