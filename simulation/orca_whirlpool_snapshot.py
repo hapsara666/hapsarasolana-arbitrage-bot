@@ -239,7 +239,7 @@ def decode_orca_snapshot(
     oracle_address: str | None = None,
     mint_a_address: str | None = None,
     mint_b_address: str | None = None,
-    validate_vaults: bool = True,
+    validate_vaults: bool = False,
 ) -> dict[str, Any]:
     """Decode and cross-link Orca accounts from one coherent RPC snapshot.
 
