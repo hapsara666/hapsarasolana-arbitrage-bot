@@ -129,17 +129,35 @@ def decode_fixed_tick_array_account(data: bytes) -> dict[str, Any]:
 
 
 def decode_oracle_account(data: bytes) -> dict[str, Any]:
-    """Decode the fixed-size Oracle identity and adaptive-fee state bytes."""
+    """Decode the official Oracle identity and adaptive-fee state layout."""
     _need(data, ORACLE_SIZE, "Oracle")
     if data[:8] != ORACLE_DISCRIMINATOR:
         raise ValueError("Oracle account discriminator mismatch")
+    constants = {
+        "filter_period": _u(data, 48, "H"),
+        "decay_period": _u(data, 50, "H"),
+        "reduction_factor": _u(data, 52, "H"),
+        "adaptive_fee_control_factor": _u(data, 54, "I"),
+        "max_volatility_accumulator": _u(data, 58, "I"),
+        "tick_group_size": _u(data, 62, "H"),
+        "major_swap_threshold_ticks": _u(data, 64, "H"),
+    }
+    variables = {
+        "last_reference_update_timestamp": _u(data, 82, "Q"),
+        "last_major_swap_timestamp": _u(data, 90, "Q"),
+        "volatility_reference": _u(data, 98, "I"),
+        "tick_group_index_reference": _u(data, 102, "i"),
+        "volatility_accumulator": _u(data, 106, "I"),
+    }
     return {
         "whirlpool_bytes_b64": _key(data, 8),
         "trade_enable_timestamp": _u(data, 40, "Q"),
+        "adaptive_fee_constants": constants,
+        "adaptive_fee_variables": variables,
+        # Preserve raw Borsh sections for independent cross-checking.
         "adaptive_fee_constants_bytes_b64": _b64(data[48:82]),
         "adaptive_fee_variables_bytes_b64": _b64(data[82:126]),
     }
-
 
 def _decode_account_data(account: dict[str, Any]) -> bytes:
     data = account.get("data")
