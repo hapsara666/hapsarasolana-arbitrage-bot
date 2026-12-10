@@ -80,7 +80,7 @@ def make_config():
 
 def make_mint(mint_key, decimals):
     raw = bytearray(82)
-    put(raw, 0, key(88))  # mint authority; mint address is not stored in Mint account data
+    # The mint account's address is not embedded in its own data layout.
     u8(raw, 44, decimals)
     u8(raw, 45, 1)
     return rpc_account(SPL_TOKEN_PROGRAM_ID, raw)
