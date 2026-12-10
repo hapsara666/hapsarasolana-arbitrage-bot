@@ -6,6 +6,7 @@ must be supplied at runtime; it is never logged or persisted.
 from __future__ import annotations
 
 import json
+import math
 import os
 from urllib.request import Request, urlopen
 from typing import Any
@@ -21,12 +22,17 @@ def fetch_current_slot(
 ) -> int:
     """Read the current cluster slot without exposing the RPC endpoint."""
     endpoint = rpc_url or os.environ.get("SOLANA_RPC_URL")
-    if not isinstance(endpoint, str) or not endpoint.startswith(("https://", "http://")):
-        raise ValueError("Set SOLANA_RPC_URL to an HTTP(S) Solana RPC endpoint")
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        raise ValueError("Set SOLANA_RPC_URL to an HTTPS Solana RPC endpoint")
     if commitment not in {"confirmed", "finalized"}:
         raise ValueError("commitment must be confirmed or finalized")
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-        raise ValueError("timeout must be a positive number")
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError("timeout must be a finite positive number")
     payload = {
         "jsonrpc": "2.0", "id": 1, "method": "getSlot",
         "params": [{"commitment": commitment}],
@@ -61,8 +67,8 @@ def fetch_account_snapshot(
     timeout: float = 15.0,
 ) -> dict[str, Any]:
     endpoint = rpc_url or os.environ.get("SOLANA_RPC_URL")
-    if not isinstance(endpoint, str) or not endpoint.startswith(("https://", "http://")):
-        raise ValueError("Set SOLANA_RPC_URL to an HTTP(S) Solana RPC endpoint")
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        raise ValueError("Set SOLANA_RPC_URL to an HTTPS Solana RPC endpoint")
     if not isinstance(addresses, list) or not 1 <= len(addresses) <= MAX_ACCOUNTS:
         raise ValueError("addresses must contain between 1 and 100 account addresses")
     if any(not isinstance(a, str) or not a.strip() for a in addresses):
@@ -71,8 +77,13 @@ def fetch_account_snapshot(
         raise ValueError("Duplicate account addresses are not allowed")
     if commitment not in {"confirmed", "finalized"}:
         raise ValueError("commitment must be confirmed or finalized")
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-        raise ValueError("timeout must be a positive number")
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError("timeout must be a finite positive number")
 
     payload = {
         "jsonrpc": "2.0", "id": 1, "method": "getMultipleAccounts",
