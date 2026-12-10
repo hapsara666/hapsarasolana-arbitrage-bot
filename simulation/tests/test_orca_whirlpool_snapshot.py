@@ -335,6 +335,20 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         pool_data["whirlpool_bump"] = bump
         _validate_whirlpool_pda(addr(expected), pool_data)
 
+    def test_snapshot_rejects_vault_authority_not_equal_to_pool_pda(self):
+        pool, pool_raw, pool_key = canonical_pool_fixture()
+        tick = addr(key32(8))
+        vault_a = addr(key32(2))
+        vault_b = addr(key32(4))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": tick, "exists": True, "account": account(make_tick_array(pool_key))},
+            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(1), authority=key32(77)), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3), authority=pool_key), SPL_TOKEN_PROGRAM_ID)},
+        ]}
+        with self.assertRaisesRegex(ValueError, "Vault A token authority"):
+            decode_orca_snapshot(snap, pool, [tick], validate_vaults=True)
+
     def test_decodes_whirlpool_layout_and_adaptive_flag(self):
         decoded = decode_whirlpool_account(make_pool(adaptive=True))
         self.assertEqual(decoded["tick_spacing"], 64)
