@@ -7,6 +7,9 @@ from orca_whirlpool_snapshot import (
     WHIRLPOOL_DISCRIMINATOR,
     FIXED_TICK_ARRAY_DISCRIMINATOR,
     ORACLE_DISCRIMINATOR,
+    SPL_TOKEN_PROGRAM_ID,
+    TOKEN_2022_PROGRAM_ID,
+    decode_classic_spl_mint_account,
     decode_whirlpool_account,
     decode_fixed_tick_array_account,
     decode_oracle_account,
@@ -71,9 +74,19 @@ def make_oracle(pool_key=key32(7)):
     return bytes(b)
 
 
-def account(data):
-    return {"owner": ORCA_WHIRLPOOL_PROGRAM_ID,
+def account(data, owner=ORCA_WHIRLPOOL_PROGRAM_ID):
+    return {"owner": owner,
             "data": [base64.b64encode(data).decode(), "base64"]}
+
+
+def make_mint(decimals=6, initialized=True):
+    b = bytearray(82)
+    struct.pack_into("<I", b, 0, 0)
+    struct.pack_into("<Q", b, 36, 1_000_000)
+    b[44] = decimals
+    b[45] = 1 if initialized else 0
+    struct.pack_into("<I", b, 46, 0)
+    return bytes(b)
 
 
 def addr(raw):
@@ -87,6 +100,94 @@ def addr(raw):
 
 
 class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
+    def test_decodes_classic_spl_mint(self):
+        result = decode_classic_spl_mint_account(
+            account(make_mint(decimals=9), SPL_TOKEN_PROGRAM_ID)
+        )
+        self.assertEqual(result["decimals"], 9)
+        self.assertEqual(result["supply_raw"], 1_000_000)
+        self.assertTrue(result["is_initialized"])
+
+    def test_rejects_token_2022_mint_until_extensions_are_supported(self):
+        with self.assertRaisesRegex(ValueError, "Token-2022"):
+            decode_classic_spl_mint_account(
+                account(make_mint(), TOKEN_2022_PROGRAM_ID)
+            )
+
+    def test_rejects_wrong_mint_owner(self):
+        with self.assertRaisesRegex(ValueError, "classic SPL Token"):
+            decode_classic_spl_mint_account(account(make_mint(), "WrongProgram"))
+
+    def test_rejects_uninitialized_mint(self):
+        with self.assertRaisesRegex(ValueError, "not initialized"):
+            decode_classic_spl_mint_account(
+                account(make_mint(initialized=False), SPL_TOKEN_PROGRAM_ID)
+            )
+
+    def test_rejects_invalid_mint_authority_option(self):
+        raw = bytearray(make_mint())
+        struct.pack_into("<I", raw, 0, 2)
+        with self.assertRaisesRegex(ValueError, "COption"):
+            decode_classic_spl_mint_account(
+                account(bytes(raw), SPL_TOKEN_PROGRAM_ID)
+            )
+
+    def test_rejects_mint_with_unexpected_account_size(self):
+        with self.assertRaisesRegex(ValueError, "exactly 82 bytes"):
+            decode_classic_spl_mint_account(
+                account(make_mint() + b"extension", SPL_TOKEN_PROGRAM_ID)
+            )
+
+    def test_snapshot_validates_both_classic_mints_in_pool_order(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        mint_a = addr(key32(1))
+        mint_b = addr(key32(3))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+            {"address": mint_a, "exists": True, "account": account(make_mint(6), SPL_TOKEN_PROGRAM_ID)},
+            {"address": mint_b, "exists": True, "account": account(make_mint(9), SPL_TOKEN_PROGRAM_ID)},
+        ]}
+        result = decode_orca_snapshot(
+            snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b
+        )
+        self.assertEqual(result["mint_a"]["decimals"], 6)
+        self.assertEqual(result["mint_b"]["decimals"], 9)
+        self.assertFalse(result["quote_eligible"])
+
+    def test_snapshot_rejects_mint_address_order_mismatch(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        mint_a = addr(key32(1))
+        mint_b = addr(key32(3))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+            {"address": mint_a, "exists": True, "account": account(make_mint(), SPL_TOKEN_PROGRAM_ID)},
+            {"address": mint_b, "exists": True, "account": account(make_mint(), SPL_TOKEN_PROGRAM_ID)},
+        ]}
+        with self.assertRaisesRegex(ValueError, "mint order"):
+            decode_orca_snapshot(
+                snap, pool, [tick], mint_a_address=mint_b, mint_b_address=mint_a
+            )
+
+    def test_snapshot_rejects_token_2022_mint(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        mint_a = addr(key32(1))
+        mint_b = addr(key32(3))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+            {"address": mint_a, "exists": True, "account": account(make_mint(), TOKEN_2022_PROGRAM_ID)},
+            {"address": mint_b, "exists": True, "account": account(make_mint(), SPL_TOKEN_PROGRAM_ID)},
+        ]}
+        with self.assertRaisesRegex(ValueError, "Token-2022"):
+            decode_orca_snapshot(
+                snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b
+            )
+
     def test_decodes_whirlpool_layout_and_adaptive_flag(self):
         decoded = decode_whirlpool_account(make_pool(adaptive=True))
         self.assertEqual(decoded["tick_spacing"], 64)
