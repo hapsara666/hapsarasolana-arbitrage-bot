@@ -149,15 +149,12 @@ python cross_dex_arb.py \\
   --dex-a Raydium \\
   --dex-b "Orca V2" \\
   --slippage-bps 50 \\
-  --network-fee-usd 0.01 \\
-  --priority-fee-usd 0.02 \\
-  --safety-buffer-usd 0.02
+  --network-fee-sol 0.00001 \\
+  --priority-fee-sol 0.00002 \\
+  --safety-buffer-sol 0.00002
 \`\`\`
 
-The starting/ending token defaults to Solana USDC and the amount is entered in
-human USDC units (not raw lamports). \`--quote-decimals\` defaults to 6 and
-\`--quote-token-price-usd\` defaults to 1. Set both correctly if using another
-quote token.
+The starting/ending token is fixed to wrapped SOL (WSOL); enter the amount in human SOL units. WSOL has 9 decimals. The simulator rejects other quote mints so input, output, fee, and profit values remain denominated in SOL.
 
 ### How net profit is estimated
 
@@ -203,7 +200,7 @@ python auto_cross_dex_scan.py \\
   --dex-map "raydium=Raydium;orca=Orca V2"
 \`\`\`
 
-Unmapped venues are skipped and reported. Pools not paired against the configured quote mint (USDC by default) are skipped. Quote requests are rate-spaced and capped by \`--max-pairs\`.
+Unmapped venues are skipped and reported. Pools not paired against wrapped SOL (WSOL) are skipped. Quote requests are rate-spaced and capped by \`--max-pairs\`.
 
 The quote asset is configurable. For wrapped SOL-quoted pools, use the WSOL mint,
 \`--quote-decimals 9\`, and provide a current \`--quote-token-price-usd\` so the
