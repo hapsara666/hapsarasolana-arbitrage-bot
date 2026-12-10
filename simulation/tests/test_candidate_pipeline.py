@@ -120,7 +120,6 @@ class CandidatePipelineTests(unittest.TestCase):
 
 
     @patch("candidate_pipeline._rpc")
-    @patch("candidate_pipeline._rpc")
     def test_pumpswap_candidate_reads_and_checks_both_vaults(self, rpc):
         def token_account(mint, amount, decimals):
             return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
@@ -143,6 +142,7 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertEqual(result["status"], "ONCHAIN_VAULTS_VERIFIED")
         self.assertEqual(rpc.call_args.args[1][0], ["PUMP_BASE_VAULT", "PUMP_QUOTE_VAULT"])
 
+    @patch("candidate_pipeline._rpc")
     def test_candidate_pipeline_reads_and_checks_both_vaults(self, rpc):
         def token_account(mint, amount, decimals):
             return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
