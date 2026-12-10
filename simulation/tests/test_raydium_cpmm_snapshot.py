@@ -9,6 +9,7 @@ from raydium_cpmm_snapshot import (
     fetch_raydium_cpmm_snapshot,
     to_raydium_cpmm_quote_snapshot,
 )
+from local_quote_engine import quote_exact_in
 from protocol_pool_decoder import (
     RAYDIUM_CPMM_CONFIG_DISCRIMINATOR,
     RAYDIUM_CPMM_CONFIG_SIZE,
@@ -160,6 +161,12 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
         self.assertEqual(quote_pool.reserve_b_raw, 8775)
         self.assertEqual(quote_pool.fee_rate_numerator, 2500)
         self.assertEqual(quote_pool.fee_rate_denominator, 1_000_000)
+        quote = quote_exact_in(
+            quote_pool, self.mint_1, self.mint_0, 100, current_slot=501
+        )
+        self.assertEqual(quote["pool_fee_raw"], 1)
+        self.assertEqual(quote["input_after_fee_raw"], 99)
+        self.assertGreater(quote["output_amount_raw"], 0)
 
     def test_token_2022_pool_is_verified_but_not_quote_eligible(self):
         token_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
