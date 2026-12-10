@@ -1,0 +1,225 @@
+"""Read-only Orca Whirlpool account decoder and coherent snapshot validator.
+
+This module intentionally does not calculate swaps or construct instructions.
+It decodes the fixed-layout Orca Whirlpool, FixedTickArray and Oracle accounts
+from one getMultipleAccounts snapshot. Quote math must use Orca's official
+orca_whirlpools_core implementation, not constant-product approximations.
+"""
+from __future__ import annotations
+
+import base64
+import struct
+from typing import Any, Iterable
+
+from solana_account_snapshot import account_from_snapshot
+
+ORCA_WHIRLPOOL_PROGRAM_ID = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+WHIRLPOOL_DISCRIMINATOR = bytes((63, 149, 209, 12, 225, 128, 99, 9))
+FIXED_TICK_ARRAY_DISCRIMINATOR = bytes((69, 97, 189, 190, 110, 7, 66, 187))
+ORACLE_DISCRIMINATOR = bytes((139, 194, 131, 179, 140, 179, 229, 244))
+WHIRLPOOL_SIZE = 653
+FIXED_TICK_ARRAY_SIZE = 9988
+ORACLE_SIZE = 254
+TICKS_PER_ARRAY = 88
+TICK_SIZE = 113
+SIMULATION_ONLY = True
+TRANSACTIONS_SENT = False
+
+
+def _need(data: bytes, size: int, label: str) -> None:
+    if not isinstance(data, bytes) or len(data) != size:
+        raise ValueError(f"{label} account must be exactly {size} bytes")
+
+
+def _u(data: bytes, offset: int, fmt: str) -> int:
+    return struct.unpack_from("<" + fmt, data, offset)[0]
+
+
+def _key(data: bytes, offset: int) -> str:
+    return base64.b64encode(data[offset:offset + 32]).decode("ascii")
+
+
+def _pubkey_bytes(data: bytes, offset: int) -> bytes:
+    return data[offset:offset + 32]
+
+
+def decode_whirlpool_account(data: bytes) -> dict[str, Any]:
+    """Decode the official 653-byte Borsh Whirlpool layout."""
+    _need(data, WHIRLPOOL_SIZE, "Whirlpool")
+    if data[:8] != WHIRLPOOL_DISCRIMINATOR:
+        raise ValueError("Whirlpool account discriminator mismatch")
+    # Pubkeys are returned as raw 32-byte base64 strings to avoid adding a
+    # nonstandard Solana key dependency to this read-only Python package.
+    rewards = []
+    offset = 269
+    for _ in range(3):
+        rewards.append({
+            "mint_bytes_b64": _key(data, offset),
+            "vault_bytes_b64": _key(data, offset + 32),
+            "extension_bytes_b64": _key(data, offset + 64),
+            "emissions_per_second_x64": _u(data, offset + 96, "Q"),
+            "growth_global_x64": _u(data, offset + 112, "Q"),
+        })
+        offset += 128
+    fee_tier_seed = data[43:45]
+    tick_spacing = _u(data, 41, "H")
+    fee_tier_index = int.from_bytes(fee_tier_seed, "little")
+    return {
+        "whirlpools_config_bytes_b64": _key(data, 8),
+        "tick_spacing": tick_spacing,
+        "fee_tier_index_seed": fee_tier_index,
+        "fee_rate": _u(data, 45, "H"),
+        "protocol_fee_rate": _u(data, 47, "H"),
+        "liquidity": _u(data, 49, "Q"),
+        "sqrt_price": _u(data, 65, "Q"),
+        "tick_current_index": _u(data, 81, "i"),
+        "protocol_fee_owed_a": _u(data, 85, "Q"),
+        "protocol_fee_owed_b": _u(data, 93, "Q"),
+        "token_mint_a_bytes_b64": _key(data, 101),
+        "token_vault_a_bytes_b64": _key(data, 133),
+        "fee_growth_global_a": _u(data, 165, "Q"),
+        "token_mint_b_bytes_b64": _key(data, 181),
+        "token_vault_b_bytes_b64": _key(data, 213),
+        "fee_growth_global_b": _u(data, 245, "Q"),
+        "reward_last_updated_timestamp": _u(data, 261, "Q"),
+        "reward_infos": rewards,
+        "adaptive_fee_enabled": fee_tier_index != tick_spacing,
+        "quote_eligible": False,
+    }
+
+
+def decode_fixed_tick_array_account(data: bytes) -> dict[str, Any]:
+    """Decode one official 88-tick FixedTickArray account."""
+    _need(data, FIXED_TICK_ARRAY_SIZE, "FixedTickArray")
+    if data[:8] != FIXED_TICK_ARRAY_DISCRIMINATOR:
+        raise ValueError("FixedTickArray account discriminator mismatch")
+    start_tick = _u(data, 8, "i")
+    ticks = []
+    offset = 12
+    for index in range(TICKS_PER_ARRAY):
+        initialized = data[offset] == 1
+        if data[offset] not in (0, 1):
+            raise ValueError("Tick initialized flag is not a Borsh boolean")
+        ticks.append({
+            "index": index,
+            "initialized": initialized,
+            "liquidity_net": _u(data, offset + 1, "q"),
+            "liquidity_gross": _u(data, offset + 17, "Q"),
+        })
+        offset += TICK_SIZE
+    return {
+        "start_tick_index": start_tick,
+        "ticks": ticks,
+        "whirlpool_bytes_b64": _key(data, 12 + TICKS_PER_ARRAY * TICK_SIZE),
+    }
+
+
+def decode_oracle_account(data: bytes) -> dict[str, Any]:
+    """Decode the fixed-size Oracle identity and adaptive-fee state bytes."""
+    _need(data, ORACLE_SIZE, "Oracle")
+    if data[:8] != ORACLE_DISCRIMINATOR:
+        raise ValueError("Oracle account discriminator mismatch")
+    return {
+        "whirlpool_bytes_b64": _key(data, 8),
+        "trade_enable_timestamp": _u(data, 40, "Q"),
+        "adaptive_fee_constants_bytes_b64": _key(data, 48)[:44],
+        "adaptive_fee_variables_bytes_b64": _key(data, 48 + 44)[:44],
+    }
+
+
+def _decode_account_data(account: dict[str, Any]) -> bytes:
+    data = account.get("data")
+    if not isinstance(data, list) or len(data) < 2 or data[1] != "base64":
+        raise ValueError("Orca account data must be base64 encoded")
+    try:
+        return base64.b64decode(data[0], validate=True)
+    except Exception:
+        raise ValueError("Orca account contains invalid base64 data") from None
+
+
+def decode_orca_snapshot(
+    snapshot: dict[str, Any],
+    pool_address: str,
+    tick_array_addresses: Iterable[str],
+    oracle_address: str | None = None,
+) -> dict[str, Any]:
+    """Decode and cross-link Orca accounts from one coherent RPC snapshot.
+
+    The caller supplies tick-array addresses derived with Orca's canonical PDA
+    rules. Missing arrays are rejected; callers must not fabricate empty arrays.
+    """
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("context_slot"), int):
+        raise ValueError("A valid context-bearing Solana account snapshot is required")
+    tick_addresses = tuple(tick_array_addresses)
+    if not tick_addresses or any(not isinstance(x, str) or not x for x in tick_addresses):
+        raise ValueError("At least one exact tick-array address is required")
+    addresses = (pool_address,) + tick_addresses + ((oracle_address,) if oracle_address else ())
+    if len(set(addresses)) != len(addresses):
+        raise ValueError("Orca snapshot account addresses must be unique")
+
+    accounts = []
+    for address in addresses:
+        account = account_from_snapshot(snapshot, address)
+        if account.get("owner") != ORCA_WHIRLPOOL_PROGRAM_ID:
+            raise ValueError("Orca account owner program mismatch")
+        accounts.append(account)
+
+    pool = decode_whirlpool_account(_decode_account_data(accounts[0]))
+    tick_arrays = []
+    for account in accounts[1:1 + len(tick_addresses)]:
+        decoded = decode_fixed_tick_array_account(_decode_account_data(account))
+        if decoded["whirlpool_bytes_b64"] != _key_from_address_bytes(pool_address):
+            raise ValueError("Tick array references a different Whirlpool pool")
+        tick_arrays.append(decoded)
+
+    if len({x["start_tick_index"] for x in tick_arrays}) != len(tick_arrays):
+        raise ValueError("Duplicate Orca tick-array start indexes")
+    tick_spacing = pool["tick_spacing"]
+    if tick_spacing < 1:
+        raise ValueError("Whirlpool tick spacing is invalid")
+    ticks_per_array = TICKS_PER_ARRAY * tick_spacing
+    current_start = (pool["tick_current_index"] // ticks_per_array) * ticks_per_array
+    if not any(x["start_tick_index"] == current_start for x in tick_arrays):
+        raise ValueError("Supplied tick arrays do not include the current tick array")
+
+    oracle = None
+    if oracle_address:
+        oracle = decode_oracle_account(_decode_account_data(accounts[-1]))
+        if oracle["whirlpool_bytes_b64"] != _key_from_address_bytes(pool_address):
+            raise ValueError("Oracle references a different Whirlpool pool")
+    if pool["adaptive_fee_enabled"] and oracle is None:
+        raise ValueError("Adaptive-fee Whirlpool requires its Oracle account")
+
+    return {
+        "status": "ORCA_ACCOUNTS_DECODED_NOT_QUOTED",
+        "protocol": "orca_whirlpool",
+        "pool_address": pool_address,
+        "context_slot": snapshot["context_slot"],
+        "pool": pool,
+        "tick_arrays": tick_arrays,
+        "oracle": oracle,
+        "quote_eligible": False,
+        "quote_block_reason": "Official Orca core quote bridge is not integrated",
+        "simulation_only": True,
+        "transactions_sent": False,
+    }
+
+
+def _key_from_address_bytes(address: str) -> str:
+    """Convert a base58 Solana address to canonical base64 without dependencies."""
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = 0
+    if not isinstance(address, str) or not address:
+        raise ValueError("Solana address is required")
+    for char in address:
+        try:
+            digit = alphabet.index(char)
+        except ValueError:
+            raise ValueError("Invalid base58 Solana address") from None
+        number = number * 58 + digit
+    raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    leading = len(address) - len(address.lstrip("1"))
+    raw = b"\x00" * leading + raw
+    if len(raw) != 32:
+        raise ValueError("Solana address must decode to exactly 32 bytes")
+    return base64.b64encode(raw).decode("ascii")
