@@ -53,7 +53,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             {"id": "raydium", "type": "dex", "attributes": {"name": "Raydium"}},
             {"id": "orca", "type": "dex", "attributes": {"name": "Orca"}},
             {"id": "solana_A", "type": "token", "attributes": {"address": "A", "symbol": "AAA"}},
-            {"id": "solana_WSOL", "type": "token", "attributes": {"address": WSOL_MINT, "symbol": WSOL_MINT}},
+            {"id": "solana_WSOL", "type": "token", "attributes": {"address": WSOL_MINT, "symbol": "SOL"}},
         ]
         calls = []
         def quote_scanner(*args, **kwargs):
@@ -63,14 +63,14 @@ class AutoCrossDexScanTests(unittest.TestCase):
                 {"status": "NET_POSITIVE_AFTER_ESTIMATED_COSTS", "net_profit_quote_raw": 2, "route": "positive"},
             ]
         result = run_auto_scan(
-            amount=Decimal("100"), quote_mint=WSOL_MINT, quote_decimals=6,
+            amount=Decimal("100"), quote_mint=WSOL_MINT, quote_decimals=9,
             dex_map={"raydium": "Raydium", "orca": "Orca V2"},
             pool_fetcher=lambda **kwargs: {"data": resources, "included": included},
             labels_fetcher=lambda: {"program1": "Raydium", "program2": "Orca V2"},
             quote_scanner=quote_scanner, request_interval=1.1)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0][1], "A")
-        self.assertEqual(calls[0][0][2], 100_000_000)
+        self.assertEqual(calls[0][0][2], 100_000_000_000)
         self.assertEqual(result["reports"][0]["status"], "NET_POSITIVE_AFTER_ESTIMATED_COSTS")
         self.assertEqual(result["pool_diagnostics"]["mapped_pools_with_requested_quote_mint"], 2)
         self.assertEqual(
