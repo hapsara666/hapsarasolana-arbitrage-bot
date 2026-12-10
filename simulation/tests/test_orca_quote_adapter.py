@@ -55,7 +55,7 @@ class OrcaQuoteAdapterTests(unittest.TestCase):
         snapshot = fake_snapshot()
         snapshot["mint_a"]["token_program"] = "Token-2022"
         with self.assertRaisesRegex(ValueError, "classic SPL Token"):
-            build_orca_core_quote_input(snapshot, 1, True, 50, 1)
+            build_orca_core_quote_input(snapshot, 1, True, 50, 1, current_slot=124)
 
     def test_rejects_invalid_amount_slippage_and_timestamp(self):
         for args, message in [
@@ -71,7 +71,7 @@ class OrcaQuoteAdapterTests(unittest.TestCase):
         snapshot = fake_snapshot()
         snapshot["tick_arrays"][0]["ticks"].pop()
         with self.assertRaisesRegex(ValueError, "exactly 88"):
-            build_orca_core_quote_input(snapshot, 1, True, 50, 1)
+            build_orca_core_quote_input(snapshot, 1, True, 50, 1, current_slot=124)
 
     def test_rejects_snapshot_without_current_slot(self):
         with self.assertRaises(TypeError):
@@ -99,7 +99,7 @@ class OrcaQuoteAdapterTests(unittest.TestCase):
         snapshot["oracle"] = None
         # Bridge will reject missing adaptive oracle; adapter should stop sooner.
         with self.assertRaisesRegex(ValueError, "Oracle"):
-            build_orca_core_quote_input(snapshot, 1, True, 50, 1)
+            build_orca_core_quote_input(snapshot, 1, True, 50, 1, current_slot=124)
 
 
 if __name__ == "__main__":
