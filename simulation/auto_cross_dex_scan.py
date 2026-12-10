@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import json
+import os
 import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
@@ -36,6 +40,46 @@ def parse_dex_map(value: str) -> dict[str, str]:
     if not result:
         raise ValueError("--dex-map must contain at least one explicit mapping")
     return result
+
+
+def fetch_mint_decimals(mints, rpc_url: str | None = None, timeout: int = 15) -> dict[str, int]:
+    """Read SPL Token / Token-2022 mint decimals through Solana JSON-RPC."""
+    endpoint = (rpc_url or os.environ.get("SOLANA_RPC_URL") or
+                "https://api.mainnet-beta.solana.com").strip()
+    if not endpoint.startswith("https://"):
+        raise RuntimeError("SOLANA_RPC_URL must be an HTTPS Solana RPC endpoint")
+    unique = list(dict.fromkeys(str(mint) for mint in mints if mint))
+    found: dict[str, int] = {}
+    for offset in range(0, len(unique), 100):
+        batch = unique[offset:offset + 100]
+        body = json.dumps({
+            "jsonrpc": "2.0", "id": offset // 100 + 1,
+            "method": "getMultipleAccounts",
+            "params": [batch, {"encoding": "jsonParsed", "commitment": "confirmed"}],
+        }).encode("utf-8")
+        request = Request(endpoint, data=body, headers={
+            "Content-Type": "application/json", "Accept": "application/json",
+            "User-Agent": "solana-arbitrage-readonly-decimal-check/1.0",
+        }, method="POST")
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Solana RPC mint-decimal lookup failed: {exc}") from exc
+        if not isinstance(payload, dict) or payload.get("error"):
+            raise RuntimeError("Solana RPC returned an invalid/error response for mint decimals")
+        values = ((payload.get("result") or {}).get("value"))
+        if not isinstance(values, list) or len(values) != len(batch):
+            raise RuntimeError("Solana RPC returned an unexpected getMultipleAccounts response")
+        for mint, account in zip(batch, values):
+            if not isinstance(account, dict):
+                continue
+            parsed = (account.get("data") or {}).get("parsed") or {}
+            info = parsed.get("info") or {}
+            decimals = info.get("decimals")
+            if parsed.get("type") == "mint" and isinstance(decimals, int) and not isinstance(decimals, bool):
+                found[mint] = decimals
+    return found
 
 
 def build_candidate_pairs(pools, quote_mint: str, dex_map: dict[str, str]):
@@ -79,9 +123,13 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   slippage_bps: int = 50, request_interval: float = 1.1,
                   quote_window_seconds: float = 20,
                   pool_fetcher=fetch_multi_source_pools, labels_fetcher=fetch_dex_labels,
-                  quote_scanner=scan_cross_dex_pair, seed_mints=None):
+                  quote_scanner=scan_cross_dex_pair, seed_mints=None,
+                  min_token_decimals: int = 6, max_token_decimals: int = 9,
+                  token_decimals_fetcher=fetch_mint_decimals):
     if max_pairs < 1:
         raise ValueError("max_pairs must be at least 1")
+    if not (0 <= min_token_decimals <= max_token_decimals <= 18):
+        raise ValueError("token decimal range must satisfy 0 <= min <= max <= 18")
     if request_interval < 1.0:
         raise ValueError("request_interval must be at least 1 second to avoid excessive quote requests")
     if quote_mint != WSOL_MINT:
@@ -109,6 +157,25 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
             payload.get("data", []), payload.get("included", []),
             min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds,
         )
+    base_mints = sorted({str(pool.base_mint) for pool in pools if getattr(pool, "base_mint", "")})
+    decimals_by_mint = token_decimals_fetcher(base_mints) if base_mints else {}
+    if not isinstance(decimals_by_mint, dict):
+        raise RuntimeError("Token-decimal lookup returned an unexpected response")
+    decimal_counts: dict[int, int] = defaultdict(int)
+    excluded_unknown_decimals = 0
+    excluded_out_of_range_decimals = 0
+    decimal_eligible_pools = []
+    for pool in pools:
+        decimals = decimals_by_mint.get(str(pool.base_mint))
+        if not isinstance(decimals, int) or isinstance(decimals, bool):
+            excluded_unknown_decimals += 1
+            continue
+        decimal_counts[decimals] += 1
+        if not min_token_decimals <= decimals <= max_token_decimals:
+            excluded_out_of_range_decimals += 1
+            continue
+        decimal_eligible_pools.append(pool)
+    pools = decimal_eligible_pools
     candidates, unmapped = build_candidate_pairs(pools, quote_mint, dex_map)
 
     dex_counts: dict[str, int] = {}
@@ -137,6 +204,9 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "pool_count_by_quote_mint": dict(sorted(quote_counts.items(), key=lambda item: (-item[1], item[0]))),
         "mapped_pools_with_requested_quote_mint": mapped_quote_pool_count,
         "shared_base_mints_across_mapped_dexes": shared_mints,
+        "token_decimal_counts": dict(sorted(decimal_counts.items())),
+        "excluded_unknown_token_decimals": excluded_unknown_decimals,
+        "excluded_out_of_range_token_decimals": excluded_out_of_range_decimals,
     }
     amount_raw = _to_raw(amount, quote_decimals)
     model = CostModel(quote_decimals=9)
@@ -168,6 +238,9 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
     ))
     return {
         "eligible_pool_count": len(pools),
+        "indexed_pool_count_before_token_decimal_filter": len(payload["pools"]) if isinstance(payload.get("pools"), list) else len(eligible_pools(payload.get("data", []), payload.get("included", []), min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds)),
+        "min_token_decimals": min_token_decimals,
+        "max_token_decimals": max_token_decimals,
         "candidate_pair_count": len(candidates),
         "scanned_pair_count": min(len(candidates), max_pairs),
         "unmapped_dex_ids": unmapped,
@@ -206,6 +279,10 @@ def main():
                         help="Starting amount in human quote-token units")
     parser.add_argument("--quote-decimals", type=int, default=9,
                         help="WSOL decimals (fixed at 9)")
+    parser.add_argument("--min-token-decimals", type=int, default=6,
+                        help="Minimum base-token mint decimals to include (default: 6)")
+    parser.add_argument("--max-token-decimals", type=int, default=9,
+                        help="Maximum base-token mint decimals to include (default: 9)")
     parser.add_argument("--dex-map", required=True,
                         help="Explicit DEX ID/name=exact Jupiter label pairs, separated by semicolons")
     parser.add_argument("--seed-mints", default="",
@@ -226,6 +303,8 @@ def main():
         result = run_auto_scan(
             amount=args.amount, quote_mint=args.quote_mint,
             quote_decimals=args.quote_decimals, dex_map=mapping,
+            min_token_decimals=args.min_token_decimals,
+            max_token_decimals=args.max_token_decimals,
             min_tvl_usd=args.min_tvl, max_age_seconds=args.max_age_minutes * 60,
             max_pairs=args.max_pairs, slippage_bps=args.slippage_bps,
             request_interval=args.request_interval,
@@ -239,7 +318,8 @@ def main():
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
     print(f"Quote mint: {result['quote_mint']} | decimals: {result['quote_decimals']} | unit: SOL")
     print(f"Unique pools after deduplication: {result['unique_pool_count']}")
-    print(f"Eligible pools: {result['eligible_pool_count']}")
+    print(f"Eligible pools after token-decimal filter: {result['eligible_pool_count']}")
+    print(f"Base-token decimals accepted: {result['min_token_decimals']}-{result['max_token_decimals']}")
     if result["source_counts"]:
         print("Pools received by source:", ", ".join(f"{name}={count}" for name, count in result["source_counts"].items()))
     if result["source_errors"]:
@@ -253,6 +333,11 @@ def main():
     if result["filter_diagnostics"]:
         print("POOL FILTER DIAGNOSTICS:", result["filter_diagnostics"])
     diag = result["pool_diagnostics"]
+    print("Token decimal diagnostics:", {
+        "counts": diag["token_decimal_counts"],
+        "excluded_unknown": diag["excluded_unknown_token_decimals"],
+        "excluded_out_of_range": diag["excluded_out_of_range_token_decimals"],
+    })
     print("Pools by DEX ID:", diag["pool_count_by_dex_id"])
     print("Pools by quote mint:", diag["pool_count_by_quote_mint"])
     print(f"Mapped pools with requested quote mint: {diag['mapped_pools_with_requested_quote_mint']}")
