@@ -51,7 +51,9 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
         discovery.fetch_raydium_pools(
             seed_mints=[TOKEN], now=NOW, request_interval=0
         )
-        requested_url = mocked_get.call_args.args[0]
+        # Empty seeded results intentionally trigger the liquidity-list fallback.
+        # Inspect the first request, not call_args (which points at the fallback).
+        requested_url = mocked_get.call_args_list[0].args[0]
         self.assertIn("/pools/info/mint?", requested_url)
         params = parse_qs(urlparse(requested_url).query)
         self.assertEqual(params["mint1"], [min(TOKEN, USDC)])
