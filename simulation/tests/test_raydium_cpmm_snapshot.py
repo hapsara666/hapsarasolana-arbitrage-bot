@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from raydium_cpmm_snapshot import (
     SPL_TOKEN_PROGRAM_ID,
+    derive_raydium_cpmm_authority_pda,
     build_raydium_cpmm_snapshot,
     fetch_raydium_cpmm_snapshot,
 )
@@ -103,7 +104,7 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
         self.vault_1 = _base58_encode(key(4))
         self.mint_0 = _base58_encode(key(5))
         self.mint_1 = _base58_encode(key(6))
-        authority = key(77)
+        authority = b58decode(derive_raydium_cpmm_authority_pda())
         self.accounts = {
             self.pool_address: rpc_account(RAYDIUM_CPMM_PROGRAM_ID, make_pool()),
             self.config_address: rpc_account(RAYDIUM_CPMM_PROGRAM_ID, make_config()),
@@ -125,18 +126,32 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
             ],
         }
 
-    def test_builds_verified_raw_reserves_but_blocks_quote_without_authority_pda(self):
+    def test_derives_canonical_raydium_cpmm_authority_pda(self):
+        self.assertEqual(
+            derive_raydium_cpmm_authority_pda(),
+            "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL",
+        )
+
+    def test_verifies_authority_pda_but_keeps_quote_blocked_pending_full_fee_integration(self):
         snapshot = self.fake_fetch(list(self.accounts))
         result = build_raydium_cpmm_snapshot(
             snapshot, self.pool_address, current_slot=501,
             expected_mints=(self.mint_0, self.mint_1),
         )
-        self.assertEqual(result["status"], "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY_PENDING")
+        self.assertEqual(result["status"], "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY")
         self.assertEqual(result["context_slot"], 500)
         self.assertEqual(result["fee_bps_exact"], 25)
         self.assertEqual(result["vaults"][0]["raw_amount"], "5000")
+        self.assertTrue(result["authority_pda"]["verified"])
         self.assertFalse(result["quote_eligible"])
-        self.assertIn("authority PDA", result["quote_block_reason"])
+        self.assertIn("not yet wired", result["quote_block_reason"])
+
+    def test_rejects_vault_authority_that_is_not_the_canonical_pda(self):
+        self.accounts[self.vault_0] = make_vault(key(5), key(77), 5000)
+        self.accounts[self.vault_1] = make_vault(key(6), key(77), 9000)
+        snapshot = self.fake_fetch(list(self.accounts))
+        with self.assertRaisesRegex(ValueError, "canonical authority PDA"):
+            build_raydium_cpmm_snapshot(snapshot, self.pool_address)
 
     def test_fetches_pool_twice_and_final_dependencies_in_one_context(self):
         with patch("raydium_cpmm_snapshot.fetch_account_snapshot", side_effect=self.fake_fetch) as fetch:
