@@ -160,12 +160,22 @@ def _select_diverse_seed_mints(
     if len(selected) >= limit:
         return selected
 
-    by_dex: dict[str, list[str]] = {}
+    by_dex: dict[str, list[tuple[int, float, float, str]]] = {}
     for pool in pools:
         dex_id = str(pool.dex_id or pool.dex or "unknown").casefold()
         by_dex.setdefault(dex_id, [])
-        if pool.base_mint and pool.base_mint not in by_dex[dex_id]:
-            by_dex[dex_id].append(pool.base_mint)
+        if pool.base_mint and not any(item[3] == pool.base_mint for item in by_dex[dex_id]):
+            # Prefer pools already quoted against WSOL, then newer and deeper
+            # pools. Other quote mints remain useful as secondary seed sources.
+            quote_priority = 0 if pool.quote_mint == quote_mint else 1
+            by_dex[dex_id].append((
+                quote_priority, float(pool.age_seconds),
+                -float(pool.tvl_usd), pool.base_mint,
+            ))
+    by_dex = {
+        dex_id: [item[3] for item in sorted(items)]
+        for dex_id, items in by_dex.items()
+    }
 
     ordered_dexes = sorted(by_dex)
     offset = 0
@@ -183,6 +193,65 @@ def _select_diverse_seed_mints(
             break
         offset += 1
     return selected
+
+
+def _seed_selection_diagnostics(
+    pools: list[DiscoveredPool], selected: list[str],
+) -> dict[str, Any]:
+    """Summarize seed coverage and which discovered mints consume the seed budget."""
+    available: dict[str, set[str]] = {}
+    for pool in pools:
+        dex_id = str(pool.dex_id or pool.dex or "unknown")
+        if pool.base_mint:
+            available.setdefault(dex_id, set()).add(pool.base_mint)
+    selected_set = set(selected)
+    selected_by_dex = {
+        dex_id: sorted(mints & selected_set)
+        for dex_id, mints in sorted(available.items())
+        if mints & selected_set
+    }
+    return {
+        "candidate_unique_mints_by_dex": {
+            dex_id: len(mints) for dex_id, mints in sorted(available.items())
+        },
+        "selected_mint_count": len(selected),
+        "selected_mints_by_dex": {
+            dex_id: len(mints) for dex_id, mints in selected_by_dex.items()
+        },
+        "selected_mint_addresses_by_dex": selected_by_dex,
+    }
+
+
+def _base_mint_coverage(
+    pools: list[DiscoveredPool], quote_mint: str,
+) -> dict[str, Any]:
+    """Report WSOL-quoted mint coverage before global TVL/age filtering."""
+    mints_by_dex: dict[str, set[str]] = {}
+    pool_counts: dict[str, int] = {}
+    venues_by_mint: dict[str, set[str]] = {}
+    pool_counts_by_mint: dict[str, int] = {}
+    for pool in pools:
+        if pool.quote_mint != quote_mint or not pool.base_mint:
+            continue
+        dex_id = str(pool.dex_id or pool.dex or "unknown")
+        mints_by_dex.setdefault(dex_id, set()).add(pool.base_mint)
+        pool_counts[dex_id] = pool_counts.get(dex_id, 0) + 1
+        venues_by_mint.setdefault(pool.base_mint, set()).add(dex_id)
+        pool_counts_by_mint[pool.base_mint] = pool_counts_by_mint.get(pool.base_mint, 0) + 1
+    shared = [
+        {"base_mint": mint, "dex_ids": sorted(venues), "pool_count": pool_counts_by_mint[mint]}
+        for mint, venues in sorted(venues_by_mint.items()) if len(venues) > 1
+    ]
+    return {
+        "by_dex_id": {
+            dex_id: {
+                "unique_base_mints": len(mints_by_dex[dex_id]),
+                "pool_count": pool_counts[dex_id],
+            }
+            for dex_id in sorted(mints_by_dex)
+        },
+        "shared_base_mints_across_dex_ids": shared,
+    }
 
 
 def fetch_raydium_pools(
@@ -412,7 +481,9 @@ def fetch_multi_source_pools(
         gecko_pools, seed_mints, quote_mint=quote_mint,
         limit=MAX_TOKEN_MINTS_PER_SOURCE,
     )
-    raydium_stats: dict[str, Any] = {}
+    raydium_stats: dict[str, Any] = {
+        "seed_selection": _seed_selection_diagnostics(gecko_pools, seeds),
+    }
     try:
         source_pools["Raydium API"] = fetch_raydium_pools(
             quote_mint=quote_mint, timeout=timeout, now=now,
@@ -431,7 +502,9 @@ def fetch_multi_source_pools(
         all_discovered_pools, seed_mints, quote_mint=quote_mint,
         limit=MAX_TOKEN_MINTS_PER_SOURCE,
     )
-    dexscreener_stats: dict[str, Any] = {}
+    dexscreener_stats: dict[str, Any] = {
+        "seed_selection": _seed_selection_diagnostics(all_discovered_pools, seeds),
+    }
     try:
         source_pools["DEX Screener"] = fetch_dexscreener_token_pools(
             seeds, quote_mint=quote_mint, timeout=timeout,
@@ -453,6 +526,9 @@ def fetch_multi_source_pools(
                 deduped[pool.address] = pool
             provenance.setdefault(pool.address, []).append(source)
 
+    discovery_mint_diagnostics = _base_mint_coverage(
+        list(deduped.values()), quote_mint
+    )
     filter_stats = {
         "deduplicated_pools": len(deduped), "below_min_tvl": 0,
         "too_old": 0, "future_or_negative_age": 0, "eligible": 0,
@@ -509,6 +585,7 @@ def fetch_multi_source_pools(
         "source_errors": source_errors,
         "source_diagnostics": source_diagnostics,
         "filter_diagnostics": filter_stats,
+        "discovery_mint_diagnostics": discovery_mint_diagnostics,
         "unique_pool_count": len(deduped),
         "eligible_pool_count": len(eligible),
         "source_provenance": provenance,
