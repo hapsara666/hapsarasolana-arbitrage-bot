@@ -1,30 +1,66 @@
-## solana arbitrage bot
+# Solana Arbitrage Bot — safe simulation branch
 
-happy searching :)
+This branch is being prepared as a **read-only scanner and simulator**. It does not connect to a wallet, sign transactions, submit swaps, or withdraw funds.
 
-## layout 
-- `client/`: off-chain arbitrage bot code 
-- `program/`: on-chain swap program
-- `pools/`: dex pool metadata
-- `onchain-data/`: analysis of other arbitrage swaps
-- `mainnet-fork/`: fork mainnet account states to test swap input/output estimates
+## Current safety configuration
 
-each folder contains a corresponding `README.md` which explains how it works
+- `READ_ONLY=True`
+- `SIMULATION_ONLY=True`
+- `TRANSACTIONS_SENT=False`
+- Never put RPC or API keys in source files or commit them to GitHub.
 
-## dexs supported 
-- serum 
-- aldrin 
-- saber 
-- mercurial 
-- orca 
+## New-pool scanner
 
-## other notes 
-- we use rust unit tests (with mainnet forking) to ensure our swap quotes are correct (quoted swap amount = actual swap amount)
-- to figure out how to interface with each dex (most dont have rust sdks or even public ts sdks) we reverse engineer how to interact with them through the jupiter-swap sdk (analyzing the npm package folder bc its also not public) 
-- in the client we use a brute-force approach to find arb opportunities instead of negative cycle algos bc its much faster and can find all opportunities
-- we also dont calculate the optimal swap input amount for each arb bc its faster to spam multiple decreasing amounts and let the largest one land (this is what the winner of the arbitrage opportunities was doing - eg, send tx with input size N, N/2, N/4, ...) 
-- why do we need an on-chain swap program? checkout this [post](https://github.com/0xNineteen/blog.md/blob/8292c9c27b29f7d290f022a097511bb07bda4ea3/contents/rust-macros-arbitrage/index.md) out -- if you swap from A -> B -> C you might get more/less of B than expected which effects the swap instruction to C
+`simulation/new_pool_scanner.py` uses GeckoTerminal's public Solana new-pools feed. Current filters:
+- Minimum indexed reserve/TVL: **$200**
+- Pool age: **0–15 minutes**
+- DEX name filters: Raydium, Orca, Meteora, Pump.fun, PumpSwap, Phoenix, OpenBook and Lifinity.
 
-## why share this alpha
+Important limitations:
+- GeckoTerminal's feed is an indexer, not a complete direct subscription to every venue. Coverage and pool indexing latency vary.
+- Order-book venues such as Phoenix/OpenBook are not necessarily represented as conventional pools in this feed.
+- TVL/age values are indexer-provided and must be verified against on-chain accounts before treating a pool as eligible.
+- Indicative indexed price spreads are not executable arbitrage quotes.
 
-the life of a lone searcher is a lonely one where you cant share what you find or share your code - while working on this project i realized this is not what im about and thus i open source
+Run:
+```bash
+cd simulation
+python new_pool_scanner.py --once
+# continuous scan (public endpoint; minimum interval 60 seconds)
+python new_pool_scanner.py --interval 65 --min-tvl 200 --max-age-minutes 15
+```
+
+## RPC WebSocket watcher
+
+`simulation/solana_rpc_websocket.py` watches logs for multiple Raydium, Orca, Meteora, Pump.fun/PumpSwap, Phoenix, OpenBook and Lifinity program IDs. It matches JSON-RPC responses by request ID and preserves notifications that arrive while subscription acknowledgements are pending.
+
+Set the Helius WebSocket endpoint in the shell environment (do not commit it):
+```bash
+export SOLANA_WS_URL='wss://mainnet.helius-rpc.com/?api-key=YOUR_KEY'
+python -u solana_rpc_websocket.py
+```
+
+A `POOL-CREATION CANDIDATE` is only a keyword-based log hint. It is not proof of a new pool; decode the transaction and verify pool state, creation time and liquidity before accepting it.
+
+## Jupiter route quote (read-only)
+
+Jupiter is an aggregator, not a pool creator. `simulation/jupiter_quote.py` calls Swap API V2 `GET /swap/v2/order` **without a taker parameter**, so it requests a quote only and does not request a transaction. Current Jupiter docs state that omitting `taker` returns a quote without a transaction. See https://developers.jup.ag/docs/swap/index.md.
+
+Example: quote 0.01 SOL to USDC (amount is raw lamports):
+```bash
+python jupiter_quote.py \
+  --input-mint So11111111111111111111111111111111111111112 \
+  --output-mint EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v \
+  --amount 10000000
+```
+
+Keyless access is documented for prototyping at a low request rate. If you have a Jupiter API key, set `JUPITER_API_KEY` as an environment variable; do not commit it. A quote is not a guarantee of fill price or profit and does not by itself prove cross-DEX arbitrage.
+
+## Tests
+
+Run from `simulation`:
+```bash
+python -m unittest discover -s tests -v
+```
+
+Run tests locally in your UserLAnd environment and share the output before treating the changes as verified there.
