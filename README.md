@@ -64,3 +64,27 @@ python -m unittest discover -s tests -v
 ```
 
 Run tests locally in your UserLAnd environment and share the output before treating the changes as verified there.
+
+
+## End-to-end read-only candidate analysis
+
+The WebSocket watcher can optionally fetch each keyword-flagged transaction using Solana RPC, extract generic account keys/token mints/program IDs, and match an account address against GeckoTerminal's currently indexed new-pools page. It then applies the configured $200 / 15-minute filters to the matched indexer record.
+
+Set BOTH endpoints in the shell (use the same provider key privately):
+```bash
+export SOLANA_WS_URL='wss://mainnet.helius-rpc.com/?api-key=YOUR_KEY'
+export SOLANA_RPC_URL='https://mainnet.helius-rpc.com/?api-key=YOUR_KEY'
+python -u solana_rpc_websocket.py --analyze-candidates --min-tvl 200 --max-age-minutes 15
+```
+
+This mode is still read-only. It calls `getTransaction`; it never requests a wallet, builds a transaction, signs, swaps, or withdraws.
+
+### Decoder and verification limitations
+
+- The generic decoder extracts account keys, token mints, program IDs, slot, block time, and logs. It does NOT decode each DEX's binary instruction/account layout or independently identify a pool account.
+- Candidate verification requires an exact match between a transaction account key and a pool address in the current GeckoTerminal new-pools response. If no exact match is present, the candidate is reported as decoded but not matched. It deliberately does not guess a pool from token mint addresses.
+- A matched pool's TVL and creation age are still third-party indexer values. This version does NOT independently calculate on-chain TVL from vault balances, token decimals, or oracle prices.
+- Phoenix/OpenBook order-book markets may not appear as conventional pools in the GeckoTerminal new-pools feed. They need venue-specific market/orderbook decoders.
+- Pump.fun bonding curves are not identical to conventional AMM pools.
+- Jupiter is an aggregator. A Jupiter quote can help inspect a route, but is not proof of a direct cross-DEX arbitrage opportunity.
+- No automated trading, wallet connection, signing, transaction submission, or withdrawal code exists in this branch.
