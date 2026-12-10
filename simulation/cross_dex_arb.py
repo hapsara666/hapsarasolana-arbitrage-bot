@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 QUOTE_ENDPOINT = "https://api.jup.ag/swap/v1/quote"
 DEX_LABEL_ENDPOINT = "https://api.jup.ag/swap/v1/program-id-to-label"
-USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+WSOL_MINT = "So11111111111111111111111111111111111111112"
 SIMULATION_ONLY = True
 TRANSACTIONS_SENT = False
 
@@ -125,21 +125,18 @@ def _validate_quote(quote: dict, input_mint: str, output_mint: str,
 
 @dataclass(frozen=True)
 class CostModel:
-    network_fee_usd: Decimal = Decimal("0.01")
-    priority_fee_usd: Decimal = Decimal("0.02")
-    safety_buffer_usd: Decimal = Decimal("0.02")
-    quote_token_price_usd: Decimal = Decimal("1")
-    quote_decimals: int = 6
+    network_fee_sol: Decimal = Decimal("0.00001")
+    priority_fee_sol: Decimal = Decimal("0.00002")
+    safety_buffer_sol: Decimal = Decimal("0.00002")
+    quote_decimals: int = 9
 
     def total_quote_raw(self) -> int:
-        if min(self.network_fee_usd, self.priority_fee_usd, self.safety_buffer_usd) < 0:
-            raise ValueError("Fee estimates and safety buffer cannot be negative")
-        if self.quote_token_price_usd <= 0:
-            raise ValueError("quote_token_price_usd must be positive")
+        if min(self.network_fee_sol, self.priority_fee_sol, self.safety_buffer_sol) < 0:
+            raise ValueError("SOL fee estimates and safety buffer cannot be negative")
         if not 0 <= self.quote_decimals <= 18:
             raise ValueError("quote_decimals must be between 0 and 18")
-        total_usd = self.network_fee_usd + self.priority_fee_usd + self.safety_buffer_usd
-        raw = (total_usd / self.quote_token_price_usd) * (Decimal(10) ** self.quote_decimals)
+        total_sol = self.network_fee_sol + self.priority_fee_sol + self.safety_buffer_sol
+        raw = total_sol * (Decimal(10) ** self.quote_decimals)
         # Round fee costs up so fractional raw units never understate costs.
         return int(raw.to_integral_value(rounding=ROUND_UP))
 
@@ -187,19 +184,15 @@ def _analyse_direction(quote_mint: str, base_mint: str, input_amount: int,
         "estimated_cost_quote_raw": cost_raw,
         "net_profit_quote_raw": net_raw,
         "net_profit_quote": _human(net_raw, cost_model.quote_decimals),
-        "net_profit_usd_estimate": str(
-            (Decimal(net_raw) / (Decimal(10) ** cost_model.quote_decimals))
-            * cost_model.quote_token_price_usd
-        ),
         "net_margin_bps": str(margin_bps.quantize(Decimal("0.01"))),
         "quote_window_seconds": round(elapsed, 3),
         "buy_leg": first,
         "sell_leg": second,
-        "cost_model_usd": {
-            "network": str(cost_model.network_fee_usd),
-            "priority": str(cost_model.priority_fee_usd),
-            "safety_buffer": str(cost_model.safety_buffer_usd),
-            "total": str(cost_model.network_fee_usd + cost_model.priority_fee_usd + cost_model.safety_buffer_usd),
+        "cost_model_sol": {
+            "network": str(cost_model.network_fee_sol),
+            "priority": str(cost_model.priority_fee_sol),
+            "safety_buffer": str(cost_model.safety_buffer_sol),
+            "total": str(cost_model.network_fee_sol + cost_model.priority_fee_sol + cost_model.safety_buffer_sol),
         },
         "simulation_only": True,
         "transactions_sent": False,
@@ -267,17 +260,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Read-only two-sided cross-DEX arbitrage quote simulator; no transactions are built or sent"
     )
-    parser.add_argument("--quote-mint", default=USDC_MINT, help="Starting/ending token mint (default: Solana USDC)")
+    parser.add_argument("--quote-mint", default=WSOL_MINT, help="Starting/ending token mint (must be wrapped SOL / WSOL)")
     parser.add_argument("--base-mint", help="Intermediate token mint, e.g. wrapped SOL")
     parser.add_argument("--amount", type=_decimal_arg, help="Starting amount in human quote-token units")
-    parser.add_argument("--quote-decimals", type=int, default=6, help="Quote token decimals (USDC default: 6)")
-    parser.add_argument("--quote-token-price-usd", type=_decimal_arg, default=Decimal("1"))
+    parser.add_argument("--quote-decimals", type=int, default=9, help="WSOL decimals (fixed at 9)")
     parser.add_argument("--dex-a", help="Exact Jupiter DEX label for venue A")
     parser.add_argument("--dex-b", help="Exact Jupiter DEX label for venue B")
     parser.add_argument("--slippage-bps", type=int, default=50)
-    parser.add_argument("--network-fee-usd", type=_decimal_arg, default=Decimal("0.01"))
-    parser.add_argument("--priority-fee-usd", type=_decimal_arg, default=Decimal("0.02"))
-    parser.add_argument("--safety-buffer-usd", type=_decimal_arg, default=Decimal("0.02"))
+    parser.add_argument("--network-fee-sol", type=_decimal_arg, default=Decimal("0.00001"), help="Estimated network fee in SOL")
+    parser.add_argument("--priority-fee-sol", type=_decimal_arg, default=Decimal("0.00002"), help="Estimated priority fee in SOL")
+    parser.add_argument("--safety-buffer-sol", type=_decimal_arg, default=Decimal("0.00002"), help="Additional safety buffer in SOL")
     parser.add_argument("--request-interval", type=float, default=1.1)
     parser.add_argument("--quote-window-seconds", type=float, default=20.0)
     parser.add_argument("--list-dexes", action="store_true", help="Print Jupiter's current program-id to DEX-label map")
@@ -296,18 +288,19 @@ def main() -> None:
     if missing:
         parser.error("required unless --list-dexes is used: " + ", ".join("--" + name.replace("_", "-") for name in missing))
 
-    if args.quote_decimals < 0 or args.quote_decimals > 18:
-        parser.error("--quote-decimals must be between 0 and 18")
+    if args.quote_mint != WSOL_MINT:
+        parser.error("This SOL-only simulator requires the wrapped SOL mint as --quote-mint")
+    if args.quote_decimals != 9:
+        parser.error("WSOL has 9 decimals; --quote-decimals must be 9")
     if args.slippage_bps < 0 or args.slippage_bps > 5000:
         parser.error("--slippage-bps must be between 0 and 5000")
     try:
         amount_raw = _to_raw(args.amount, args.quote_decimals)
         model = CostModel(
-            network_fee_usd=args.network_fee_usd,
-            priority_fee_usd=args.priority_fee_usd,
-            safety_buffer_usd=args.safety_buffer_usd,
-            quote_token_price_usd=args.quote_token_price_usd,
-            quote_decimals=args.quote_decimals,
+            network_fee_sol=args.network_fee_sol,
+            priority_fee_sol=args.priority_fee_sol,
+            safety_buffer_sol=args.safety_buffer_sol,
+            quote_decimals=9,
         )
         results = scan_cross_dex_pair(
             args.quote_mint, args.base_mint, amount_raw, args.dex_a, args.dex_b,
@@ -319,6 +312,7 @@ def main() -> None:
 
     print("CROSS-DEX ARBITRAGE QUOTE SIMULATOR")
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
+    print("Quote token: wrapped SOL (WSOL); all amounts and estimated costs are in SOL")
     print("Quote source: Jupiter DEX-restricted ExactIn quote endpoint")
     print("Both legs use slippage-adjusted minimum outputs; DEX fees are already included in quotes.")
     for result in results:
@@ -331,7 +325,7 @@ def main() -> None:
         print("  Final quote minimum:", _human(result["final_quote_min_raw"], args.quote_decimals))
         print("  Conservative gross profit:", _human(result["gross_profit_quote_raw"], args.quote_decimals))
         print("  Estimated costs:", _human(result["estimated_cost_quote_raw"], args.quote_decimals))
-        print("  NET PROFIT:", result["net_profit_quote"], "| USD estimate:", result["net_profit_usd_estimate"])
+        print("  NET PROFIT (SOL):", result["net_profit_quote"])
         print("  Net margin (bps):", result["net_margin_bps"])
         print("  Quote window (seconds):", result["quote_window_seconds"])
         print("  Price impact buy/sell:",
