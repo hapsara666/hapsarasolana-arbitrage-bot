@@ -31,6 +31,16 @@ def u64(data, offset, value):
     put(data, offset, value.to_bytes(8, "little"))
 
 
+
+def decode_base58(value):
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = 0
+    for char in value:
+        number = number * 58 + alphabet.index(char)
+    raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    return b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
+
+
 def rpc_account(owner, raw):
     return {"owner": owner, "data": [base64.b64encode(raw).decode(), "base64"]}
 
