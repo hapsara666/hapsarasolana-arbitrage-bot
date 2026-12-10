@@ -55,6 +55,19 @@ def make_oracle(pool_key=key32(7)):
     b = bytearray(254)
     b[:8] = ORACLE_DISCRIMINATOR
     b[8:40] = pool_key
+    struct.pack_into("<Q", b, 40, 123456)
+    struct.pack_into("<H", b, 48, 10)
+    struct.pack_into("<H", b, 50, 20)
+    struct.pack_into("<H", b, 52, 30)
+    struct.pack_into("<I", b, 54, 400)
+    struct.pack_into("<I", b, 58, 500)
+    struct.pack_into("<H", b, 62, 60)
+    struct.pack_into("<H", b, 64, 70)
+    struct.pack_into("<Q", b, 82, 1111)
+    struct.pack_into("<Q", b, 90, 2222)
+    struct.pack_into("<I", b, 98, 333)
+    struct.pack_into("<i", b, 102, -444)
+    struct.pack_into("<I", b, 106, 555)
     return bytes(b)
 
 
@@ -100,9 +113,25 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "discriminator"):
             decode_fixed_tick_array_account(b"\x00" * 9988)
 
-    def test_decodes_oracle_identity(self):
+    def test_decodes_oracle_identity_and_adaptive_fee_state(self):
         decoded = decode_oracle_account(make_oracle())
-        self.assertEqual(decoded["trade_enable_timestamp"], 0)
+        self.assertEqual(decoded["trade_enable_timestamp"], 123456)
+        self.assertEqual(decoded["adaptive_fee_constants"], {
+            "filter_period": 10,
+            "decay_period": 20,
+            "reduction_factor": 30,
+            "adaptive_fee_control_factor": 400,
+            "max_volatility_accumulator": 500,
+            "tick_group_size": 60,
+            "major_swap_threshold_ticks": 70,
+        })
+        self.assertEqual(decoded["adaptive_fee_variables"], {
+            "last_reference_update_timestamp": 1111,
+            "last_major_swap_timestamp": 2222,
+            "volatility_reference": 333,
+            "tick_group_index_reference": -444,
+            "volatility_accumulator": 555,
+        })
 
     def test_snapshot_requires_current_tick_array_and_same_pool(self):
         pool = addr(key32(7))
