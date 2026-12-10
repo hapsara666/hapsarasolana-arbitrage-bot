@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from candidate_pipeline import analyze_candidate
+from candidate_pipeline import analyze_candidate, get_decoded_transaction
 
 class CandidatePipelineTests(unittest.TestCase):
     @patch("candidate_pipeline._recent_pool_payload")
@@ -21,4 +21,13 @@ class CandidatePipelineTests(unittest.TestCase):
     def test_does_not_match_by_token_mint_alone(self, decoded, payload):
         result=analyze_candidate("sig")
         self.assertEqual(result["status"],"DECODED_NOT_MATCHED")
+
+    @patch("candidate_pipeline._rpc")
+    def test_requests_transaction_version_one_support(self, rpc):
+        rpc.return_value = {"result": None}
+        with self.assertRaisesRegex(RuntimeError, "Transaction not available"):
+            get_decoded_transaction("sig", attempts=1)
+        params = rpc.call_args.args[1]
+        self.assertEqual(params[1]["maxSupportedTransactionVersion"], 1)
+
 if __name__=="__main__": unittest.main()
