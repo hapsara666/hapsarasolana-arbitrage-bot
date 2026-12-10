@@ -35,17 +35,11 @@ def fetch_account_snapshot(
         raise ValueError("timeout must be a positive number")
 
     payload = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "getMultipleAccounts",
+        "jsonrpc": "2.0", "id": 1, "method": "getMultipleAccounts",
         "params": [addresses, {"encoding": "base64", "commitment": commitment}],
     }
-    request = Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+    request = Request(endpoint, data=json.dumps(payload).encode("utf-8"),
+                      headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urlopen(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
@@ -87,11 +81,22 @@ def fetch_account_snapshot(
             raise ValueError("Account data or owner is missing")
         accounts.append({"address": address, "exists": True, "account": account})
 
-    return {
-        "context_slot": slot,
-        "commitment": commitment,
-        "encoding": "base64",
-        "accounts": accounts,
-        "read_only": True,
-        "transactions_sent": False,
-    }
+    return {"context_slot": slot, "commitment": commitment, "encoding": "base64",
+            "accounts": accounts, "read_only": True, "transactions_sent": False}
+
+
+def account_from_snapshot(snapshot: dict[str, Any], address: str) -> dict[str, Any]:
+    """Return one exact account from a snapshot; never substitute a missing account."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("context_slot"), int):
+        raise ValueError("A valid account snapshot is required")
+    entries = snapshot.get("accounts")
+    if not isinstance(entries, list):
+        raise ValueError("Snapshot accounts are missing")
+    matches = [entry for entry in entries
+               if isinstance(entry, dict) and entry.get("address") == address]
+    if len(matches) != 1:
+        raise ValueError("Account address is missing or ambiguous in this snapshot")
+    entry = matches[0]
+    if entry.get("exists") is not True or not isinstance(entry.get("account"), dict):
+        raise ValueError("Requested account does not exist in this snapshot")
+    return entry["account"]
