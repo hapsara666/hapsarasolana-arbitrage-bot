@@ -193,7 +193,7 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
 
     def test_rejects_vault_authority_that_is_not_the_canonical_pda(self):
         self.accounts[self.vault_0] = make_vault(key(5), key(77), 5000)
-        self.accounts[self.vault_1] = make_vault(key(6), key(77), 9000)
+        self.accounts[self.vault_1] = make_vault(b58decode(self.mint_1), key(77), 9000)
         snapshot = self.fake_fetch(list(self.accounts))
         with self.assertRaisesRegex(ValueError, "canonical authority PDA"):
             build_raydium_cpmm_snapshot(snapshot, self.pool_address)
