@@ -169,6 +169,7 @@ pool-initialization instruction provides a supported pair of vault accounts:
 - Raydium AMM v4 and CPMM
 - Orca Whirlpools
 - Meteora DLMM
+- PumpSwap AMM `create_pool` (base and quote vault accounts from instruction positions 9 and 10)
 
 It requests both vaults with Solana RPC `getMultipleAccounts` using
 `encoding=jsonParsed` and `commitment=confirmed`. The verifier requires two
