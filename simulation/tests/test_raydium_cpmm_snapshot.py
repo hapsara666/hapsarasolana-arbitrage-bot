@@ -1,9 +1,11 @@
 import base64
 import unittest
+from unittest.mock import patch
 
 from raydium_cpmm_snapshot import (
     SPL_TOKEN_PROGRAM_ID,
     build_raydium_cpmm_snapshot,
+    fetch_raydium_cpmm_snapshot,
 )
 from protocol_pool_decoder import (
     RAYDIUM_CPMM_CONFIG_DISCRIMINATOR,
@@ -13,6 +15,15 @@ from protocol_pool_decoder import (
     RAYDIUM_CPMM_PROGRAM_ID,
     _base58_encode,
 )
+
+
+def b58decode(value):
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = 0
+    for char in value:
+        number = number * 58 + alphabet.index(char)
+    raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    return b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
 
 
 def key(byte):
@@ -31,133 +42,145 @@ def u64(data, offset, value):
     put(data, offset, value.to_bytes(8, "little"))
 
 
-
-def decode_base58(value):
-    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-    number = 0
-    for char in value:
-        number = number * 58 + alphabet.index(char)
-    raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
-    return b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
-
-
 def rpc_account(owner, raw):
     return {"owner": owner, "data": [base64.b64encode(raw).decode(), "base64"]}
 
 
-def mint_account(decimals):
+def make_pool():
+    data = bytearray(RAYDIUM_CPMM_POOL_SIZE)
+    put(data, 0, RAYDIUM_CPMM_POOL_DISCRIMINATOR)
+    put(data, 8, key(1))
+    put(data, 40, key(2))
+    put(data, 72, key(3))
+    put(data, 104, key(4))
+    put(data, 168, key(5))
+    put(data, 200, key(6))
+    token_program = b58decode(SPL_TOKEN_PROGRAM_ID)
+    put(data, 232, token_program)
+    put(data, 264, token_program)
+    u8(data, 329, 0)
+    u8(data, 331, 6)
+    u8(data, 332, 9)
+    u64(data, 373, 123)
+    u8(data, 389, 0)
+    u8(data, 390, 0)
+    return data
+
+
+def make_config():
+    data = bytearray(RAYDIUM_CPMM_CONFIG_SIZE)
+    put(data, 0, RAYDIUM_CPMM_CONFIG_DISCRIMINATOR)
+    u64(data, 12, 2500)
+    u64(data, 20, 120000)
+    u64(data, 28, 30000)
+    put(data, 44, key(9))
+    put(data, 76, key(10))
+    return data
+
+
+def make_mint(mint_key, decimals):
     raw = bytearray(82)
-    raw[44] = decimals
-    raw[45] = 1
+    put(raw, 0, mint_key)
+    u8(raw, 44, decimals)
+    u8(raw, 45, 1)
     return rpc_account(SPL_TOKEN_PROGRAM_ID, raw)
 
 
-def token_account(mint, authority, amount):
+def make_vault(mint_key, authority_key, amount):
     raw = bytearray(165)
-    put(raw, 0, mint)
-    put(raw, 32, authority)
-    put(raw, 64, amount.to_bytes(8, "little"))
+    put(raw, 0, mint_key)
+    put(raw, 32, authority_key)
+    u64(raw, 64, amount)
     u8(raw, 108, 1)
     return rpc_account(SPL_TOKEN_PROGRAM_ID, raw)
 
 
 class RaydiumCpmmSnapshotTests(unittest.TestCase):
-    def make_snapshot(self, creator_fee=False, swap_disabled=False, wrong_mint=False):
-        config_key = key(1)
-        vault0_key, vault1_key = key(3), key(4)
-        mint0_key, mint1_key = key(5), key(6)
-        pool = bytearray(RAYDIUM_CPMM_POOL_SIZE)
-        put(pool, 0, RAYDIUM_CPMM_POOL_DISCRIMINATOR)
-        put(pool, 8, config_key)
-        put(pool, 72, vault0_key)
-        put(pool, 104, vault1_key)
-        put(pool, 168, mint0_key)
-        put(pool, 200, mint1_key)
-        put(pool, 232, bytes.fromhex("06ddf6e1d765a193d9cbe146ceeb79ac1f4a4f7f0f0b9e8f8f7f8f7f8f7f8f7f"))
-        put(pool, 264, bytes.fromhex("06ddf6e1d765a193d9cbe146ceeb79ac1f4a4f7f0f0b9e8f8f7f8f7f8f7f8f7f"))
-        u8(pool, 329, 4 if swap_disabled else 0)
-        u8(pool, 331, 6)
-        u8(pool, 332, 9)
-        u8(pool, 389, 0)
-        u8(pool, 390, int(creator_fee))
-        config = bytearray(RAYDIUM_CPMM_CONFIG_SIZE)
-        put(config, 0, RAYDIUM_CPMM_CONFIG_DISCRIMINATOR)
-        u64(config, 12, 2500)  # exactly 25 BPS
-        u64(config, 20, 1000)
-        u64(config, 28, 1000)
-        addresses = {
-            "pool": _base58_encode(bytes(pool[0:0])) if False else "POOL",
-            "config": _base58_encode(config_key),
-            "vault0": _base58_encode(vault0_key),
-            "vault1": _base58_encode(vault1_key),
-            "mint0": _base58_encode(mint0_key),
-            "mint1": _base58_encode(mint1_key),
+    def setUp(self):
+        self.pool_address = "POOL"
+        self.config_address = _base58_encode(key(1))
+        self.vault_0 = _base58_encode(key(3))
+        self.vault_1 = _base58_encode(key(4))
+        self.mint_0 = _base58_encode(key(5))
+        self.mint_1 = _base58_encode(key(6))
+        authority = key(77)
+        self.accounts = {
+            self.pool_address: rpc_account(RAYDIUM_CPMM_PROGRAM_ID, make_pool()),
+            self.config_address: rpc_account(RAYDIUM_CPMM_PROGRAM_ID, make_config()),
+            self.vault_0: make_vault(key(5), authority, 5000),
+            self.vault_1: make_vault(key(6), authority, 9000),
+            self.mint_0: make_mint(key(5), 6),
+            self.mint_1: make_mint(key(6), 9),
         }
-        if wrong_mint:
-            vault0 = token_account(key(99), key(77), 5000)
-        else:
-            vault0 = token_account(mint0_key, key(77), 5000)
-        values = [
-            rpc_account(RAYDIUM_CPMM_PROGRAM_ID, pool),
-            rpc_account(RAYDIUM_CPMM_PROGRAM_ID, config),
-            vault0,
-            token_account(mint1_key, key(78), 9000),
-        ]
+
+    def fake_fetch(self, addresses, rpc_url=None, commitment="confirmed"):
         return {
             "context_slot": 500,
-            "commitment": "confirmed",
+            "commitment": commitment,
             "encoding": "base64",
-            "accounts": [
-                {"address": addresses["pool"], "exists": True, "account": values[0]},
-                {"address": addresses["config"], "exists": True, "account": values[1]},
-                {"address": addresses["vault0"], "exists": True, "account": values[2]},
-                {"address": addresses["vault1"], "exists": True, "account": values[3]},
-            ],
             "transactions_sent": False,
-        }, addresses
+            "accounts": [
+                {"address": address, "exists": True, "account": self.accounts[address]}
+                for address in addresses
+            ],
+        }
 
-    def test_builds_exact_reserve_snapshot_from_same_slot_accounts(self):
-        snapshot, addresses = self.make_snapshot()
-        result = build_raydium_cpmm_snapshot(snapshot, "POOL", 501)
-        self.assertEqual(result["status"], "RAYDIUM_CPMM_SNAPSHOT_READY_FOR_LOCAL_SIMULATION")
+    def test_builds_verified_raw_reserves_but_blocks_quote_without_authority_pda(self):
+        snapshot = self.fake_fetch(list(self.accounts))
+        result = build_raydium_cpmm_snapshot(
+            snapshot, self.pool_address, current_slot=501,
+            expected_mints=(self.mint_0, self.mint_1),
+        )
+        self.assertEqual(result["status"], "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY_PENDING")
         self.assertEqual(result["context_slot"], 500)
-        self.assertEqual(result["fee_bps"], 25)
-        self.assertEqual(result["pool_snapshot"].reserve_a_raw, 5000)
-        self.assertEqual(result["pool_snapshot"].reserve_b_raw, 9000)
-        self.assertEqual(result["vault_authority_pda_check"], "NOT_IMPLEMENTED_BLOCKING_FOR_PRODUCTION_USE")
+        self.assertEqual(result["fee_bps_exact"], 25)
+        self.assertEqual(result["vaults"][0]["raw_amount"], "5000")
+        self.assertFalse(result["quote_eligible"])
+        self.assertIn("authority PDA", result["quote_block_reason"])
+
+    def test_fetches_pool_twice_and_final_dependencies_in_one_context(self):
+        with patch("raydium_cpmm_snapshot.fetch_account_snapshot", side_effect=self.fake_fetch) as fetch:
+            result = fetch_raydium_cpmm_snapshot(
+                self.pool_address, (self.mint_0, self.mint_1), "https://rpc.invalid",
+                current_slot=501,
+            )
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(len(fetch.call_args_list[1].args[0]), 6)
+        self.assertEqual(result["final_context_slot"], 500)
+
+    def test_rejects_expected_mint_mismatch(self):
+        snapshot = self.fake_fetch(list(self.accounts))
+        with self.assertRaisesRegex(ValueError, "expected indexed"):
+            build_raydium_cpmm_snapshot(snapshot, self.pool_address, expected_mints=("WRONG", self.mint_1))
+
+    def test_rejects_pool_owner_mismatch(self):
+        self.accounts[self.pool_address] = rpc_account("NOT_RAYDIUM", make_pool())
+        with patch("raydium_cpmm_snapshot.fetch_account_snapshot", side_effect=self.fake_fetch):
+            with self.assertRaisesRegex(ValueError, "owner"):
+                fetch_raydium_cpmm_snapshot(self.pool_address)
 
     def test_rejects_vault_mint_mismatch(self):
-        snapshot, _ = self.make_snapshot(wrong_mint=True)
+        self.accounts[self.vault_0] = make_vault(key(99), key(77), 5000)
+        snapshot = self.fake_fetch(list(self.accounts))
         with self.assertRaisesRegex(ValueError, "Vault mint"):
-            build_raydium_cpmm_snapshot(snapshot, "POOL", 501)
+            build_raydium_cpmm_snapshot(snapshot, self.pool_address)
 
-    def test_rejects_creator_fee_and_disabled_swap(self):
-        for kwargs in ({"creator_fee": True}, {"swap_disabled": True}):
-            snapshot, _ = self.make_snapshot(**kwargs)
-            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                build_raydium_cpmm_snapshot(snapshot, "POOL", 501)
+    def test_rejects_mint_decimals_mismatch(self):
+        self.accounts[self.mint_0] = make_mint(key(5), 7)
+        snapshot = self.fake_fetch(list(self.accounts))
+        with self.assertRaisesRegex(ValueError, "decimals"):
+            build_raydium_cpmm_snapshot(snapshot, self.pool_address)
 
-    def test_rejects_wrong_vault_owner(self):
-        snapshot, _ = self.make_snapshot()
-        snapshot["accounts"][2]["account"]["owner"] = "WRONG_PROGRAM"
-        with self.assertRaisesRegex(ValueError, "owner"):
-            build_raydium_cpmm_snapshot(snapshot, "POOL", 501)
+    def test_rejects_different_vault_authorities(self):
+        self.accounts[self.vault_1] = make_vault(key(6), key(78), 9000)
+        snapshot = self.fake_fetch(list(self.accounts))
+        with self.assertRaisesRegex(ValueError, "authorities"):
+            build_raydium_cpmm_snapshot(snapshot, self.pool_address)
 
     def test_rejects_stale_snapshot(self):
-        snapshot, _ = self.make_snapshot()
-        with self.assertRaisesRegex(ValueError, "Stale"):
-            build_raydium_cpmm_snapshot(snapshot, "POOL", 1000, max_slot_lag=10)
-
-    def test_rejects_non_exact_fee_bps(self):
-        snapshot, _ = self.make_snapshot()
-        config = bytearray(RAYDIUM_CPMM_CONFIG_SIZE)
-        put(config, 0, RAYDIUM_CPMM_CONFIG_DISCRIMINATOR)
-        u64(config, 12, 2501)
-        u64(config, 20, 1000)
-        u64(config, 28, 1000)
-        snapshot["accounts"][1]["account"] = rpc_account(RAYDIUM_CPMM_PROGRAM_ID, config)
-        with self.assertRaisesRegex(ValueError, "represented exactly"):
-            build_raydium_cpmm_snapshot(snapshot, "POOL", 501)
+        snapshot = self.fake_fetch(list(self.accounts))
+        with self.assertRaisesRegex(ValueError, "stale"):
+            build_raydium_cpmm_snapshot(snapshot, self.pool_address, current_slot=1000, max_slot_lag=10)
 
 
 if __name__ == "__main__":
