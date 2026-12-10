@@ -77,6 +77,20 @@ def _matching_pool_instruction(decoded: dict, pool_address: str):
 
 
 def _verify_match_onchain(decoded: dict, pool, min_tvl_usd: float, max_age_minutes: float) -> dict:
+    # Pump.fun bonding-curve accounts are not PumpSwap AMM pool layouts.
+    # Do not try to verify them using PumpSwap vault positions.
+    dex_name = str(getattr(pool, "dex", "") or "").lower()
+    if "pump.fun" in dex_name or "pumpfun" in dex_name:
+        return {
+            "status": "UNSUPPORTED_POOL_LAYOUT",
+            "venue": "Pump.fun bonding curve",
+            "vaults": [],
+            "message": (
+                "Pump.fun bonding-curve account decoding and reserve verification "
+                "are not implemented; indexed TVL/age must not be treated as on-chain verification."
+            ),
+        }
+
     instruction = _matching_pool_instruction(decoded, pool.address)
     if instruction is None:
         return {"status": "POOL_INSTRUCTION_LAYOUT_UNAVAILABLE", "vaults": []}
