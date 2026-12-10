@@ -240,7 +240,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             priority_fee_compute_units=200_000,
             priority_fee_percentile=75,
         )
-        self.assertEqual(fee_calls, [["raydium_POOL", "orca_POOL"]])
+        self.assertEqual(fee_calls, [["orca_POOL", "raydium_POOL"]])
         estimate = result["reports"][0]["priority_fee_estimate"]
         self.assertEqual(estimate["status"], "ESTIMATE_AVAILABLE")
         self.assertEqual(estimate["priority_fee_lamports"], 400)
