@@ -26,8 +26,12 @@ def build_orca_core_quote_input(
     specified_token_a: bool,
     slippage_tolerance_bps: int,
     timestamp_unix: int,
+    *,
+    current_slot: int,
+    max_slot_age: int = 3,
 ) -> dict[str, Any]:
     """Build the strict JSON contract expected by orca_quote_bridge."""
+
     if not isinstance(decoded_snapshot, dict):
         raise ValueError("A decoded Orca snapshot is required")
     if decoded_snapshot.get("protocol") != "orca_whirlpool":
@@ -38,6 +42,14 @@ def build_orca_core_quote_input(
         decoded_snapshot.get("context_slot"), bool
     ):
         raise ValueError("Snapshot context slot is invalid")
+    snapshot_slot = _uint(decoded_snapshot["context_slot"], "context_slot", MAX_U64)
+    observed_slot = _uint(current_slot, "current_slot", MAX_U64)
+    allowed_age = _uint(max_slot_age, "max_slot_age", 100)
+    if observed_slot < snapshot_slot:
+        raise ValueError("Current slot is behind the snapshot context slot")
+    slot_age = observed_slot - snapshot_slot
+    if slot_age > allowed_age:
+        raise ValueError("Orca snapshot is stale for quote evaluation")
     pool = decoded_snapshot.get("pool")
     arrays = decoded_snapshot.get("tick_arrays")
     if not isinstance(pool, dict) or not isinstance(arrays, list) or not 1 <= len(arrays) <= 6:
@@ -104,6 +116,12 @@ def build_orca_core_quote_input(
 
     return {
         "simulation_only": True,
+        "snapshot_freshness": {
+            "snapshot_slot": snapshot_slot,
+            "current_slot": observed_slot,
+            "slot_age": slot_age,
+            "max_slot_age": allowed_age,
+        },
         "pool": {
             "fee_tier_index_seed": pool["fee_tier_index_seed"],
             "tick_spacing": pool["tick_spacing"],
@@ -136,13 +154,16 @@ def run_orca_core_quote(
     specified_token_a: bool,
     slippage_tolerance_bps: int,
     timestamp_unix: int,
+    current_slot: int,
     binary_path: str | Path | None = None,
+    max_slot_age: int = 3,
     timeout_seconds: float = 10.0,
 ) -> dict[str, Any]:
     """Run the local official-core quote binary with bounded, shell-free IO."""
     payload = build_orca_core_quote_input(
         decoded_snapshot, token_in_raw, specified_token_a,
         slippage_tolerance_bps, timestamp_unix,
+        current_slot=current_slot, max_slot_age=max_slot_age,
     )
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be positive")
@@ -174,10 +195,11 @@ def run_orca_core_quote(
     return {
         **result,
         "context_slot": decoded_snapshot["context_slot"],
+        "snapshot_freshness": payload["snapshot_freshness"],
         "quote_eligible": False,
         "quote_block_reason": (
-            "Vault authority PDA verification and live snapshot slot-age validation "
-            "are not yet integrated"
+            "Simulation-only: quote validation is not yet connected to the live scan "
+            "and route-level profitability gates"
         ),
         "simulation_only": True,
         "transactions_sent": False,
