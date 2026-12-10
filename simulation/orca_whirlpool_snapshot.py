@@ -222,6 +222,12 @@ def decode_orca_snapshot(
     current_start = (pool["tick_current_index"] // ticks_per_array) * ticks_per_array
     if not any(x["start_tick_index"] == current_start for x in tick_arrays):
         raise ValueError("Supplied tick arrays do not include the current tick array")
+    # The core quote engine consumes an ordered, contiguous tick-array sequence.
+    # Never let missing arrays be silently interpreted as empty liquidity.
+    tick_arrays.sort(key=lambda item: item["start_tick_index"])
+    for previous, following in zip(tick_arrays, tick_arrays[1:]):
+        if following["start_tick_index"] - previous["start_tick_index"] != ticks_per_array:
+            raise ValueError("Supplied Orca tick arrays are not contiguous")
 
     oracle = None
     if oracle_address:
