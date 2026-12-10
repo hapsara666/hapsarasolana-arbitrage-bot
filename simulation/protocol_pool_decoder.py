@@ -269,3 +269,80 @@ def decode_pumpswap_global_config_account(
             "used by current buy/sell instructions."
         ),
     }
+
+
+# Raydium AMM v4 (legacy LiquidityStateV4 / AmmInfo)
+RAYDIUM_AMM_V4_PROGRAM_ID = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
+RAYDIUM_AMM_V4_POOL_SIZE = 752
+RAYDIUM_AMM_V4_AUTHORITY_SEED = b"amm authority"
+RAYDIUM_AMM_V4_FEE_DENOMINATOR = 10_000
+
+
+def decode_raydium_amm_v4_pool_account(
+    account: dict[str, Any], pool_address: str = ""
+) -> dict[str, Any]:
+    """Decode the 752-byte Raydium AMM v4 LiquidityStateV4/AmmInfo layout."""
+    raw = _account_bytes(account, RAYDIUM_AMM_V4_PROGRAM_ID)
+    if len(raw) != RAYDIUM_AMM_V4_POOL_SIZE:
+        raise ValueError(
+            f"Raydium AMM v4 state must be {RAYDIUM_AMM_V4_POOL_SIZE} bytes; got {len(raw)}"
+        )
+
+    status = _u64(raw, 0, "AMM status")
+    if status > 7:
+        raise ValueError("Raydium AMM v4 status is outside the documented 0..7 range")
+    nonce = _u64(raw, 8, "AMM authority nonce")
+    if nonce > 255:
+        raise ValueError("Raydium AMM v4 authority nonce does not fit a PDA bump")
+
+    swap_fee_numerator = _u64(raw, 176, "swap fee numerator")
+    swap_fee_denominator = _u64(raw, 184, "swap fee denominator")
+    pnl_numerator = _u64(raw, 160, "PnL share numerator")
+    pnl_denominator = _u64(raw, 168, "PnL share denominator")
+    if swap_fee_denominator == 0 or swap_fee_numerator >= swap_fee_denominator:
+        raise ValueError("Raydium AMM v4 swap fee fraction is invalid")
+    if pnl_denominator == 0 or pnl_numerator > pnl_denominator:
+        raise ValueError("Raydium AMM v4 PnL share fraction is invalid")
+
+    state = {
+        "venue": "Raydium AMM v4",
+        "pool_address": pool_address or None,
+        "status": status,
+        "nonce": nonce,
+        "coin_decimals": _u64(raw, 32, "coin decimals"),
+        "pc_decimals": _u64(raw, 40, "quote decimals"),
+        "min_separate_numerator": _u64(raw, 128, "minimum separate numerator"),
+        "min_separate_denominator": _u64(raw, 136, "minimum separate denominator"),
+        "trade_fee_numerator": _u64(raw, 144, "legacy trade fee numerator"),
+        "trade_fee_denominator": _u64(raw, 152, "legacy trade fee denominator"),
+        "pnl_numerator": pnl_numerator,
+        "pnl_denominator": pnl_denominator,
+        "swap_fee_numerator": swap_fee_numerator,
+        "swap_fee_denominator": swap_fee_denominator,
+        "coin_need_take_pnl_raw": _u64(raw, 192, "coin need-take-PnL"),
+        "pc_need_take_pnl_raw": _u64(raw, 200, "quote need-take-PnL"),
+        "pool_open_time": _u64(raw, 224, "pool open time"),
+        "base_vault": _pubkey(raw, 336, "base vault"),
+        "quote_vault": _pubkey(raw, 368, "quote vault"),
+        "base_mint": _pubkey(raw, 400, "base mint"),
+        "quote_mint": _pubkey(raw, 432, "quote mint"),
+        "lp_mint": _pubkey(raw, 464, "LP mint"),
+        "open_orders": _pubkey(raw, 496, "legacy open-orders reference"),
+        "market_id": _pubkey(raw, 528, "legacy market reference"),
+        "market_program_id": _pubkey(raw, 560, "legacy market program reference"),
+        "target_orders": _pubkey(raw, 592, "legacy target-orders reference"),
+        "withdraw_queue": _pubkey(raw, 624, "withdraw queue"),
+        "lp_vault": _pubkey(raw, 656, "LP vault"),
+        "pool_owner": _pubkey(raw, 688, "pool owner"),
+        "lp_reserve_raw": _u64(raw, 720, "LP reserve"),
+        "swap_enabled_by_status": status in (1, 6, 7),
+        "state_layout": "raydium_amm_v4_liquidity_state_v4",
+        "state_verified": True,
+        "quote_eligible_from_state_alone": False,
+        "quote_block_reason": (
+            "Same-slot vault/mint/authority verification and AMM v4 fee accounting are required"
+        ),
+    }
+    if state["base_mint"] == state["quote_mint"]:
+        raise ValueError("Raydium AMM v4 pool has identical base and quote mints")
+    return state
