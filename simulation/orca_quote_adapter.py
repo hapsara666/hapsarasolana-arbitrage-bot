@@ -42,6 +42,12 @@ def build_orca_core_quote_input(
     arrays = decoded_snapshot.get("tick_arrays")
     if not isinstance(pool, dict) or not isinstance(arrays, list) or not 1 <= len(arrays) <= 6:
         raise ValueError("Decoded pool and one to six tick arrays are required")
+    if not isinstance(decoded_snapshot.get("vault_a"), dict) or not isinstance(
+        decoded_snapshot.get("vault_b"), dict
+    ):
+        raise ValueError("Both vault token accounts must be validated in the same snapshot")
+    if decoded_snapshot["vault_a"].get("amount_raw", 0) <= 0 or decoded_snapshot["vault_b"].get("amount_raw", 0) <= 0:
+        raise ValueError("Both Orca vaults must have positive token balances")
     for mint_name in ("mint_a", "mint_b"):
         mint = decoded_snapshot.get(mint_name)
         if not isinstance(mint, dict) or mint.get("token_program") != CLASSIC_SPL_TOKEN_PROGRAM_ID:
