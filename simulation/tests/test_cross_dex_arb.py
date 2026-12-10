@@ -28,7 +28,7 @@ class CrossDexArbitrageTests(unittest.TestCase):
         calls = []
         responses = [
             quote(WSOL_MINT, "TOKEN", 1_000_000_000, 2_000_000_000, 1_990_000_000, "Raydium"),
-            quote("TOKEN", WSOL_MINT, 1_990_000_000, 101_000_000, 100_500_000, "Orca V2"),
+            quote("TOKEN", WSOL_MINT, 1_990_000_000, 1_010_000_000, 1_005_000_000, "Orca V2"),
             quote(WSOL_MINT, "TOKEN", 1_000_000_000, 1_900_000_000, 1_890_000_000, "Orca V2"),
             quote("TOKEN", WSOL_MINT, 1_890_000_000, 990_000_000, 985_000_000, "Raydium"),
         ]
