@@ -2,9 +2,9 @@
 
 A first pool read discovers dependent addresses. A second getMultipleAccounts
 request re-reads the pool, config, vaults, and mint accounts together so every
-accepted field comes from one context slot. Vault-authority PDA derivation is
-not implemented; this module therefore exposes verified raw reserves for
-inspection but never returns a quote-ready pool snapshot.
+accepted field comes from one context slot. The canonical vault-authority PDA
+is derived and checked; quote eligibility remains blocked pending complete
+reserve/fee accounting and quote-engine integration.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _base58_decode(value: str) -> bytes:
     except ValueError:
         raise ValueError("Public key contains an invalid base58 character") from None
     raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
-    decoded = b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
+    decoded = b"\x00" * (len(value) - len(value.lstrip("1"))) + raw
     if len(decoded) != 32:
         raise ValueError("Public key must decode to exactly 32 bytes")
     return decoded
