@@ -37,6 +37,11 @@ def verify_vault_response(
     for account in values:
         data = account.get("data") if isinstance(account, dict) else None
         parsed = data.get("parsed") if isinstance(data, dict) else None
+        program = data.get("program") if isinstance(data, dict) else None
+        if program not in ("spl-token", "spl-token-2022"):
+            return {"status": "VAULT_NOT_SPL_TOKEN_ACCOUNT", "vaults": []}
+        if not isinstance(parsed, dict) or parsed.get("type") != "account":
+            return {"status": "VAULT_NOT_PARSED_TOKEN_ACCOUNT", "vaults": []}
         info = parsed.get("info") if isinstance(parsed, dict) else None
         token_amount = info.get("tokenAmount") if isinstance(info, dict) else None
         if not isinstance(info, dict) or not isinstance(token_amount, dict):
