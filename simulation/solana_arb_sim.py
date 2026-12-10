@@ -42,7 +42,7 @@ class Pool:
 
 
 def eligible_pools(pools: Iterable[Pool], base_price_usd: float = 150.0,
-                   min_tvl_usd: float = 200.0, max_age_minutes: float = 5.0):
+                   min_tvl_usd: float = 200.0, max_age_minutes: float = 15.0):
     eligible = []
     for pool in pools:
         pool.validate()
