@@ -132,7 +132,9 @@ def decode_raydium_cpmm_pool_account(
     return pool
 
 
-def decode_raydium_cpmm_config_account(account: dict[str, Any]) -> dict[str, Any]:
+def decode_raydium_cpmm_config_account(
+    account: dict[str, Any], config_address: str = ""
+) -> dict[str, Any]:
     """Decode Raydium CPMM AmmConfig; fee rates use a 1,000,000 denominator."""
     raw = _account_bytes(account, RAYDIUM_CPMM_PROGRAM_ID)
     if len(raw) != RAYDIUM_CPMM_CONFIG_SIZE:
@@ -151,6 +153,7 @@ def decode_raydium_cpmm_config_account(account: dict[str, Any]) -> dict[str, Any
         raise ValueError("Raydium CPMM fee rate exceeds its 1,000,000 denominator")
     return {
         "venue": "Raydium CPMM",
+        "account_address": config_address or None,
         "trade_fee_rate": trade_fee_rate,
         "trade_fee_denominator": RAYDIUM_FEE_DENOMINATOR,
         "protocol_fee_rate": protocol_fee_rate,
