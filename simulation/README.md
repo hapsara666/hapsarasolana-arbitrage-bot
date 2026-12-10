@@ -147,3 +147,16 @@ The read-only transaction decoder recognizes the four permissionless Meteora DLM
 The decoder requires the exact account count for each instruction because the IDL includes optional accounts. If the count differs, it reports `ACCOUNT_COUNT_MISMATCH` and suppresses positional account fields rather than guessing shifted positions. This is instruction recognition only; it does not verify resulting account state, successful pool creation, vault balances, TVL, or age. Permissioned pair initialization is not included.
 
 Reference: Meteora DLMM SDK public IDL: https://github.com/MeteoraAg/dlmm-sdk/blob/main/idls/dlmm.json
+
+
+## Phoenix and OpenBook v2 market initialization decoders
+
+The read-only decoder recognizes Phoenix Legacy `InitializeMarket` (native one-byte tag 100; 10 required accounts) and OpenBook v2 Anchor `createMarket` (discriminator `67e261ebc8bcfbfe`; 21 IDL account slots). It extracts the market address, creator/payer, token mints, and the relevant vault/orderbook accounts. Both outer and inner transaction instructions are inspected.
+
+Phoenix is a CLOB/orderbook venue, not an AMM pool. OpenBook v2 optional IDL accounts occupy fixed positions, so the decoder requires the complete 21-slot account layout and suppresses positional fields on a count mismatch. Phoenix requires at least its 10 documented accounts. These outputs are market-initialization instruction candidates only; they do not verify market account state, market activation, orderbook depth, token balances, TVL, or age. The GeckoTerminal new-pools feed is not a complete source for orderbook markets.
+
+References:
+- Phoenix Legacy source and program ID: https://github.com/Ellipsis-Labs/phoenix-v1
+- Phoenix InitializeMarket account layout and tag: https://docs.rs/phoenix-v1/latest/phoenix_v1/program/instruction/enum.PhoenixInstruction.html
+- OpenBook v2 public IDL: https://github.com/openbook-dex/openbook-v2/blob/master/idl/openbook_v2.json
+- OpenBook v2 program ID and deployment information: https://github.com/openbook-dex/openbook-v2

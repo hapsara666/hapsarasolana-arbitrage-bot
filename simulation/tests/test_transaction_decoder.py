@@ -399,5 +399,99 @@ class TransactionDecoderTests(unittest.TestCase):
         self.assertEqual(item["instruction_scope"], "inner")
         self.assertEqual(item["pool_address"], "INNER0")
 
+
+    def test_decodes_phoenix_initialize_market(self):
+        from transaction_decoder import PHOENIX_PROGRAM_ID
+        accounts = [f"PHOENIX{i}" for i in range(10)]
+        payload = {"result": {"transaction": {"signatures": ["phoenix-market"],
+            "message": {"accountKeys": accounts + [PHOENIX_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 10, "accounts": list(range(10)),
+                    "data": _base58_encode(bytes([100]) + bytes(48))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["phoenix_market_creations"][0]
+        self.assertEqual(item["market_address"], "PHOENIX2")
+        self.assertEqual(item["creator"], "PHOENIX3")
+        self.assertEqual(item["base_mint"], "PHOENIX4")
+        self.assertEqual(item["quote_mint"], "PHOENIX5")
+        self.assertEqual(item["vault_0"], "PHOENIX6")
+        self.assertEqual(item["vault_1"], "PHOENIX7")
+        self.assertEqual(item["status"], "INSTRUCTION_CANDIDATE")
+
+    def test_marks_phoenix_short_account_list_without_fields(self):
+        from transaction_decoder import PHOENIX_PROGRAM_ID
+        accounts = [f"PHOENIX{i}" for i in range(9)]
+        payload = {"result": {"transaction": {"signatures": ["phoenix-short"],
+            "message": {"accountKeys": accounts + [PHOENIX_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 9, "accounts": list(range(9)),
+                    "data": _base58_encode(bytes([100]) + bytes(48))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["phoenix_market_creations"][0]
+        self.assertEqual(item["status"], "ACCOUNT_COUNT_MISMATCH")
+        self.assertIsNone(item["market_address"])
+
+    def test_rejects_phoenix_non_initialize_instruction(self):
+        from transaction_decoder import PHOENIX_PROGRAM_ID
+        payload = {"result": {"transaction": {"signatures": ["phoenix-order"],
+            "message": {"accountKeys": [PHOENIX_PROGRAM_ID, "MARKET"],
+                "instructions": [{"programIdIndex": 0, "accounts": [1],
+                    "data": _base58_encode(bytes([0]) + bytes(32))}]}},
+            "meta": {"err": None}}}
+        self.assertEqual(decode_transaction(payload)["phoenix_market_creations"], [])
+
+    def test_decodes_openbook_v2_create_market(self):
+        from transaction_decoder import OPENBOOK_V2_PROGRAM_ID, OPENBOOK_V2_CREATE_MARKET_DISCRIMINATOR
+        accounts = [f"OPENBOOK{i}" for i in range(21)]
+        payload = {"result": {"transaction": {"signatures": ["openbook-market"],
+            "message": {"accountKeys": accounts + [OPENBOOK_V2_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 21, "accounts": list(range(21)),
+                    "data": _base58_encode(OPENBOOK_V2_CREATE_MARKET_DISCRIMINATOR + bytes(80))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["openbook_v2_market_creations"][0]
+        self.assertEqual(item["market_address"], "OPENBOOK0")
+        self.assertEqual(item["creator"], "OPENBOOK5")
+        self.assertEqual(item["base_mint"], "OPENBOOK8")
+        self.assertEqual(item["quote_mint"], "OPENBOOK9")
+        self.assertEqual(item["bids"], "OPENBOOK2")
+        self.assertEqual(item["asks"], "OPENBOOK3")
+        self.assertEqual(item["event_heap"], "OPENBOOK4")
+        self.assertEqual(item["vault_0"], "OPENBOOK6")
+        self.assertEqual(item["vault_1"], "OPENBOOK7")
+        self.assertEqual(item["status"], "INSTRUCTION_CANDIDATE")
+
+    def test_marks_openbook_v2_wrong_account_count_without_fields(self):
+        from transaction_decoder import OPENBOOK_V2_PROGRAM_ID, OPENBOOK_V2_CREATE_MARKET_DISCRIMINATOR
+        accounts = [f"OPENBOOK{i}" for i in range(20)]
+        payload = {"result": {"transaction": {"signatures": ["openbook-short"],
+            "message": {"accountKeys": accounts + [OPENBOOK_V2_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 20, "accounts": list(range(20)),
+                    "data": _base58_encode(OPENBOOK_V2_CREATE_MARKET_DISCRIMINATOR + bytes(80))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["openbook_v2_market_creations"][0]
+        self.assertEqual(item["status"], "ACCOUNT_COUNT_MISMATCH")
+        self.assertIsNone(item["market_address"])
+        self.assertIsNone(item["base_mint"])
+
+    def test_rejects_openbook_v2_non_create_market_instruction(self):
+        from transaction_decoder import OPENBOOK_V2_PROGRAM_ID
+        payload = {"result": {"transaction": {"signatures": ["openbook-order"],
+            "message": {"accountKeys": [OPENBOOK_V2_PROGRAM_ID, "MARKET"],
+                "instructions": [{"programIdIndex": 0, "accounts": [1],
+                    "data": _base58_encode(bytes([1,2,3,4,5,6,7,8]) + bytes(40))}]}},
+            "meta": {"err": None}}}
+        self.assertEqual(decode_transaction(payload)["openbook_v2_market_creations"], [])
+
+    def test_decodes_phoenix_inner_market_initialization(self):
+        from transaction_decoder import PHOENIX_PROGRAM_ID
+        accounts = [f"PHOENIX_INNER{i}" for i in range(10)]
+        payload = {"result": {"transaction": {"signatures": ["phoenix-inner"],
+            "message": {"accountKeys": accounts + [PHOENIX_PROGRAM_ID], "instructions": []}},
+            "meta": {"err": None, "innerInstructions": [{"index": 0, "instructions": [
+                {"programIdIndex": 10, "accounts": list(range(10)),
+                 "data": _base58_encode(bytes([100]) + bytes(48))}
+            ]}]}}}
+        item = decode_transaction(payload)["phoenix_market_creations"][0]
+        self.assertEqual(item["instruction_scope"], "inner")
+        self.assertEqual(item["market_address"], "PHOENIX_INNER2")
+
 if __name__ == "__main__":
     unittest.main()

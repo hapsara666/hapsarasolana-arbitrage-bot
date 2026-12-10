@@ -99,4 +99,22 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertIn("METEORA DLMM INITIALIZE: INSTRUCTION_CANDIDATE", output.getvalue())
         self.assertIn("pool= DLMM_POOL", output.getvalue())
 
+
+    def test_report_displays_phoenix_and_openbook_market_candidates(self):
+        report = {"status": "DECODED_NOT_MATCHED", "message": "No indexer match",
+            "decoded": {"account_keys": [], "token_mints": [], "program_ids": [],
+                "phoenix_market_creations": [{"status": "INSTRUCTION_CANDIDATE",
+                    "market_address": "PHOENIX_MARKET", "creator": "CREATOR",
+                    "base_mint": "M0", "quote_mint": "M1", "account_count": 10}],
+                "openbook_v2_market_creations": [{"status": "INSTRUCTION_CANDIDATE",
+                    "market_address": "OPENBOOK_MARKET", "creator": "PAYER",
+                    "base_mint": "M0", "quote_mint": "M1", "account_count": 21,
+                    "expected_account_count": 21}]}}
+        output = StringIO()
+        with redirect_stdout(output):
+            print_report(report)
+        self.assertIn("PHOENIX INITIALIZE MARKET: INSTRUCTION_CANDIDATE", output.getvalue())
+        self.assertIn("OPENBOOK V2 CREATE MARKET: INSTRUCTION_CANDIDATE", output.getvalue())
+        self.assertIn("market= PHOENIX_MARKET", output.getvalue())
+
 if __name__=="__main__": unittest.main()

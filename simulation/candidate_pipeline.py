@@ -117,11 +117,13 @@ def print_report(report: dict) -> None:
             ("RAYDIUM CPMM INITIALIZE", "raydium_cpmm_pool_creations"),
             ("ORCA WHIRLPOOLS INITIALIZE", "orca_whirlpool_pool_creations"),
             ("METEORA DLMM INITIALIZE", "meteora_dlmm_pool_creations"),
+            ("PHOENIX INITIALIZE MARKET", "phoenix_market_creations"),
+            ("OPENBOOK V2 CREATE MARKET", "openbook_v2_market_creations"),
         )
         for label, key in candidate_groups:
             for item in decoded.get(key, []):
                 print("  " + label + ":", item.get("status"),
-                      "| pool=", item.get("pool_address"),
+                      "| pool/market=", item.get("pool_address") or item.get("market_address"),
                       "| creator=", item.get("creator"),
                       "| mint_0=", item.get("base_mint"),
                       "| mint_1=", item.get("quote_mint"),

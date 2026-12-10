@@ -104,3 +104,6 @@ Orca Whirlpools `initialize_pool`, `initialize_pool_v2`, and adaptive-fee pool i
 
 
 Meteora DLMM `initialize_lb_pair`, `initialize_lb_pair2`, and both customizable permissionless pair initialization instructions are now recognized by the read-only decoder. Exact account counts are required to avoid positional misreads around optional IDL accounts. This is instruction-level recognition only, not independent pool-state or liquidity verification; see `simulation/README.md`.
+
+
+Phoenix Legacy `InitializeMarket` and OpenBook v2 `createMarket` market-initialization instructions are now recognized by the read-only transaction decoder. They are orderbook markets, not conventional AMM pools; the indexer new-pools feed may not list them. This is instruction-level recognition only and does not verify market state, orderbook depth, or liquidity. See `simulation/README.md`.

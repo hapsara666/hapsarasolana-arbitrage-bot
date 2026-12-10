@@ -39,6 +39,15 @@ METEORA_DLMM_INITIALIZE_CUSTOMIZABLE2_DISCRIMINATOR = bytes([243, 73, 129, 126, 
 METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR = bytes([45, 154, 237, 210, 221, 15, 166, 92])
 METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR = bytes([73, 59, 36, 120, 237, 83, 108, 198])
 
+PHOENIX_PROGRAM_ID = "PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY"
+PHOENIX_INITIALIZE_MARKET_TAG = 100
+PHOENIX_INITIALIZE_MARKET_MIN_ACCOUNT_COUNT = 10
+
+OPENBOOK_V2_PROGRAM_ID = "opnb2LAfJYbRMAHHvqjCwQxanZn7ReEHp1k81EohpZb"
+# Anchor discriminator: first 8 bytes of sha256("global:create_market").
+OPENBOOK_V2_CREATE_MARKET_DISCRIMINATOR = bytes([103, 226, 97, 235, 200, 188, 251, 254])
+OPENBOOK_V2_CREATE_MARKET_ACCOUNT_COUNT = 21
+
 
 def _pubkey(value: Any) -> str:
     if isinstance(value, str):
@@ -310,6 +319,82 @@ def _decode_meteora_dlmm_pool_creations(
     return candidates
 
 
+def _decode_phoenix_market_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    """Recognize Phoenix Legacy InitializeMarket (native u8 tag 100)."""
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != PHOENIX_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or not data or data[0] != PHOENIX_INITIALIZE_MARKET_TAG:
+            continue
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) >= PHOENIX_INITIALIZE_MARKET_MIN_ACCOUNT_COUNT
+        def account_at(index):
+            return accounts[index] if count_valid and len(accounts) > index else None
+        candidates.append({
+            "venue": "Phoenix",
+            "instruction": "InitializeMarket",
+            "instruction_scope": scope,
+            "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "market_address": account_at(2),
+            "creator": account_at(3),
+            "base_mint": account_at(4),
+            "quote_mint": account_at(5),
+            "vault_0": account_at(6),
+            "vault_1": account_at(7),
+            "account_count": len(accounts),
+            "minimum_account_count": PHOENIX_INITIALIZE_MARKET_MIN_ACCOUNT_COUNT,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "market_state_verified": False,
+        })
+    return candidates
+
+
+def _decode_openbook_v2_market_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    """Recognize OpenBook v2 Anchor createMarket using the public legacy IDL layout."""
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != OPENBOOK_V2_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or len(data) < 8 or data[:8] != OPENBOOK_V2_CREATE_MARKET_DISCRIMINATOR:
+            continue
+        accounts = _instruction_accounts(instruction, account_keys)
+        # Optional IDL accounts occupy fixed positions; require the full 21-slot layout.
+        count_valid = len(accounts) == OPENBOOK_V2_CREATE_MARKET_ACCOUNT_COUNT
+        def account_at(index):
+            return accounts[index] if count_valid and len(accounts) > index else None
+        candidates.append({
+            "venue": "OpenBook v2",
+            "instruction": "createMarket",
+            "instruction_scope": scope,
+            "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "market_address": account_at(0),
+            "creator": account_at(5),
+            "base_mint": account_at(8),
+            "quote_mint": account_at(9),
+            "bids": account_at(2),
+            "asks": account_at(3),
+            "event_heap": account_at(4),
+            "vault_0": account_at(6),
+            "vault_1": account_at(7),
+            "account_count": len(accounts),
+            "expected_account_count": OPENBOOK_V2_CREATE_MARKET_ACCOUNT_COUNT,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "market_state_verified": False,
+        })
+    return candidates
+
+
 def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("RPC transaction response must be an object")
@@ -358,5 +443,7 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
         "raydium_cpmm_pool_creations": _decode_raydium_cpmm_pool_creations(message, meta, raw_account_keys),
         "orca_whirlpool_pool_creations": _decode_orca_whirlpool_pool_creations(message, meta, raw_account_keys),
         "meteora_dlmm_pool_creations": _decode_meteora_dlmm_pool_creations(message, meta, raw_account_keys),
-        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, Orca Whirlpools, and Meteora DLMM pool-initialization instruction recognition; pool state/TVL/age not verified",
+        "phoenix_market_creations": _decode_phoenix_market_creations(message, meta, raw_account_keys),
+        "openbook_v2_market_creations": _decode_openbook_v2_market_creations(message, meta, raw_account_keys),
+        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, Orca Whirlpools, and Meteora DLMM pool initialization plus Phoenix and OpenBook v2 market initialization instruction recognition; market/pool state, TVL, and age not verified",
     }
