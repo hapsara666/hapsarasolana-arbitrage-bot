@@ -41,6 +41,17 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
         self.assertEqual(pools[0].age_seconds, 120)
 
     @patch("multi_source_pool_discovery._get_json")
+    def test_raydium_queries_known_token_mint_pair(self, mocked_get):
+        mocked_get.return_value = {"success": True, "data": {"data": []}}
+        discovery.fetch_raydium_pools(
+            seed_mints=[TOKEN], now=NOW, request_interval=0
+        )
+        requested_url = mocked_get.call_args.args[0]
+        self.assertIn("/pools/info/mint?", requested_url)
+        self.assertIn("mint1=TOKEN_MINT", requested_url)
+        self.assertIn("mint2=" + USDC, requested_url)
+
+    @patch("multi_source_pool_discovery._get_json")
     def test_raydium_skips_unknown_age_and_non_quote_pair(self, mocked_get):
         mocked_get.return_value = {
             "success": True,
