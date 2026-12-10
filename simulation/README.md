@@ -442,12 +442,14 @@ print("Reserves:", [vault["raw_amount"] for vault in result["vaults"]])
 
 The initial discovery read and final coherent read are separate RPC requests;
 the final read is the only source of accepted pool/config/vault/mint values.
-No transaction is built, signed, or sent. The automatic cross-DEX scanner
-also invokes this adapter for selected Raydium candidates when
-`SOLANA_RPC_URL` is configured. It reports a local WSOL-to-token exact-in
-preview only after on-chain verification. This preview is not a two-pool
-arbitrage cycle; Jupiter quotes remain restricted by DEX label and are not
-guaranteed to use the indexed pool addresses.
+No transaction is built, signed, or sent. The automatic cross-DEX scanner tries the CPMM adapter first and
+then the AMM v4 adapter for selected Raydium candidates when
+`SOLANA_RPC_URL` is configured. Each protocol adapter independently verifies
+the exact pool account and its dependent accounts before a local WSOL-to-token
+exact-in preview is reported. A fallback attempt can make an additional
+read-only RPC request when the pool is not CPMM. These previews are not a
+two-pool arbitrage cycle; Jupiter quotes remain restricted by DEX label and
+are not guaranteed to use the indexed pool addresses.
 
 
 ## Raydium AMM v4 account verification (read-only foundation)
