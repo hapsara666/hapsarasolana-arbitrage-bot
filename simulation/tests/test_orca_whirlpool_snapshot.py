@@ -10,6 +10,7 @@ from orca_whirlpool_snapshot import (
     SPL_TOKEN_PROGRAM_ID,
     TOKEN_2022_PROGRAM_ID,
     decode_classic_spl_mint_account,
+    decode_classic_spl_token_account,
     decode_whirlpool_account,
     decode_fixed_tick_array_account,
     decode_oracle_account,
@@ -86,6 +87,19 @@ def make_mint(decimals=6, initialized=True):
     b[44] = decimals
     b[45] = 1 if initialized else 0
     struct.pack_into("<I", b, 46, 0)
+    return bytes(b)
+
+
+def make_token_account(mint, amount=123456, state=1):
+    b = bytearray(165)
+    b[0:32] = mint
+    b[32:64] = key32(99)
+    struct.pack_into("<Q", b, 64, amount)
+    struct.pack_into("<I", b, 72, 0)
+    b[108] = state
+    struct.pack_into("<I", b, 109, 0)
+    struct.pack_into("<Q", b, 121, 0)
+    struct.pack_into("<I", b, 129, 0)
     return bytes(b)
 
 
@@ -187,6 +201,82 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
             decode_orca_snapshot(
                 snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b
             )
+
+    def test_decodes_initialized_classic_vault_token_account(self):
+        decoded = decode_classic_spl_token_account(
+            account(make_token_account(key32(1), amount=987654), SPL_TOKEN_PROGRAM_ID)
+        )
+        self.assertEqual(decoded["mint_bytes_b64"], base64.b64encode(key32(1)).decode())
+        self.assertEqual(decoded["amount_raw"], 987654)
+        self.assertEqual(decoded["state"], 1)
+
+    def test_rejects_token_2022_vault(self):
+        with self.assertRaisesRegex(ValueError, "Token-2022"):
+            decode_classic_spl_token_account(
+                account(make_token_account(key32(1)), TOKEN_2022_PROGRAM_ID)
+            )
+
+    def test_rejects_wrong_vault_owner(self):
+        with self.assertRaisesRegex(ValueError, "classic SPL Token"):
+            decode_classic_spl_token_account(
+                account(make_token_account(key32(1)), "WrongProgram")
+            )
+
+    def test_rejects_frozen_vault(self):
+        with self.assertRaisesRegex(ValueError, "initialized or is frozen"):
+            decode_classic_spl_token_account(
+                account(make_token_account(key32(1), state=2), SPL_TOKEN_PROGRAM_ID)
+            )
+
+    def test_rejects_wrong_vault_account_size(self):
+        with self.assertRaisesRegex(ValueError, "exactly 165 bytes"):
+            decode_classic_spl_token_account(
+                account(make_token_account(key32(1)) + b"x", SPL_TOKEN_PROGRAM_ID)
+            )
+
+    def test_rejects_invalid_vault_coption(self):
+        raw = bytearray(make_token_account(key32(1)))
+        struct.pack_into("<I", raw, 72, 2)
+        with self.assertRaisesRegex(ValueError, "COption"):
+            decode_classic_spl_token_account(
+                account(bytes(raw), SPL_TOKEN_PROGRAM_ID)
+            )
+
+    def test_snapshot_validates_vault_mints_and_balances(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        mint_a = addr(key32(1))
+        mint_b = addr(key32(3))
+        vault_a = addr(key32(2))
+        vault_b = addr(key32(4))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+            {"address": mint_a, "exists": True, "account": account(make_mint(6), SPL_TOKEN_PROGRAM_ID)},
+            {"address": mint_b, "exists": True, "account": account(make_mint(9), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(1), 111), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3), 222), SPL_TOKEN_PROGRAM_ID)},
+        ]}
+        result = decode_orca_snapshot(
+            snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b
+        )
+        self.assertEqual(result["vault_a"]["amount_raw"], 111)
+        self.assertEqual(result["vault_b"]["amount_raw"], 222)
+        self.assertFalse(result["quote_eligible"])
+
+    def test_snapshot_rejects_vault_mint_mismatch(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        vault_a = addr(key32(2))
+        vault_b = addr(key32(4))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+            {"address": vault_a, "exists": True, "account": account(make_token_account(key32(3)), SPL_TOKEN_PROGRAM_ID)},
+            {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3)), SPL_TOKEN_PROGRAM_ID)},
+        ]}
+        with self.assertRaisesRegex(ValueError, "Vault A mint"):
+            decode_orca_snapshot(snap, pool, [tick])
 
     def test_decodes_whirlpool_layout_and_adaptive_flag(self):
         decoded = decode_whirlpool_account(make_pool(adaptive=True))
