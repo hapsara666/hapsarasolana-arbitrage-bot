@@ -345,3 +345,43 @@ References used for account layouts:
   https://github.com/raydium-io/raydium-cp-swap/tree/master/programs/cp-swap/src/states
 - PumpSwap public IDL:
   https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump_amm.json
+
+
+## Coherent read-only Solana account snapshots
+
+The new `solana_account_snapshot.py` module reads up to 100 account addresses
+with one `getMultipleAccounts` RPC request using `encoding=base64`. The RPC
+response's `context.slot` is retained and shared by every account in that
+snapshot. Missing accounts remain explicitly marked as missing; the helper
+`account_from_snapshot()` returns only an exact, existing address and rejects
+missing or ambiguous matches.
+
+Set the endpoint in the shell (never paste provider credentials into chat or
+commit them), then use the module from Python:
+
+```sh
+export SOLANA_RPC_URL='https://YOUR_PROVIDER_ENDPOINT'
+cd ~/hapsarasolana-arbitrage-bot/simulation
+python -m unittest discover -s tests -v
+```
+
+Example call:
+
+```python
+from solana_account_snapshot import fetch_account_snapshot, account_from_snapshot
+
+snapshot = fetch_account_snapshot(
+    ["POOL_ACCOUNT", "AMM_CONFIG_ACCOUNT", "VAULT_A", "VAULT_B"],
+    commitment="confirmed",
+)
+print("Snapshot slot:", snapshot["context_slot"])
+pool_account = account_from_snapshot(snapshot, "POOL_ACCOUNT")
+```
+
+The module does not print or persist the endpoint, sign, build, or send
+transactions. It validates response shape, account count, base64 encoding,
+context slot, commitment, and duplicate addresses. Account owner, discriminator,
+mint, vault authority, token-program, and protocol fee checks remain the
+responsibility of the protocol-specific validation layer; fetching a coherent
+snapshot alone does not make a pool quote-eligible. The GitHub integration
+cannot execute tests, so run the test command locally and share its output.
