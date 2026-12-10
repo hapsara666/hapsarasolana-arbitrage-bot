@@ -185,7 +185,7 @@ class TransactionDecoderTests(unittest.TestCase):
         payload = {"result": {"transaction": {"signatures": ["amm-v4"],
             "message": {"accountKeys": accounts + [RAYDIUM_AMM_V4_PROGRAM_ID],
                 "instructions": [{"programIdIndex": 21, "accounts": list(range(21)),
-                    "data": _base58_encode(bytes([1]) + bytes(25))}]}},
+                    "data": _base58_encode(bytes([1]) + bytes(24))}]}},
             "meta": {"err": None}}}
         candidate = decode_transaction(payload)["raydium_amm_v4_pool_creations"][0]
         self.assertEqual(candidate["pool_address"], "AMM4")
@@ -201,7 +201,7 @@ class TransactionDecoderTests(unittest.TestCase):
         payload = {"result": {"transaction": {"signatures": ["amm-v4-swap"],
             "message": {"accountKeys": [RAYDIUM_AMM_V4_PROGRAM_ID, "POOL"],
                 "instructions": [{"programIdIndex": 0, "accounts": [1],
-                    "data": _base58_encode(bytes([9]) + bytes(25))}]}},
+                    "data": _base58_encode(bytes([9]) + bytes(24))}]}},
             "meta": {"err": None}}}
         self.assertEqual(decode_transaction(payload)["raydium_amm_v4_pool_creations"], [])
 
@@ -242,7 +242,7 @@ class TransactionDecoderTests(unittest.TestCase):
                 [RAYDIUM_AMM_V4_PROGRAM_ID, RAYDIUM_CPMM_PROGRAM_ID],
                 "instructions": [
                     {"programIdIndex": 39, "accounts": list(range(20)),
-                     "data": _base58_encode(bytes([1]) + bytes(25))},
+                     "data": _base58_encode(bytes([1]) + bytes(24))},
                     {"programIdIndex": 40, "accounts": list(range(20, 39)),
                      "data": _base58_encode(bytes([175, 175, 109, 31, 13, 152, 155, 237]) + bytes(24))}
                 ]}},

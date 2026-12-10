@@ -114,7 +114,7 @@ The candidate pipeline report prints recognized PumpSwap `create_pool` instructi
 ## Raydium pool initialization instruction decoder
 
 The read-only transaction decoder now recognizes:
-- Raydium AMM v4 `initialize2` (legacy one-byte tag 1, 26-byte instruction data, 21 accounts).
+- Raydium AMM v4 `initialize2` (legacy one-byte tag 1, 25-byte instruction data, 21 accounts).
 - Raydium CPMM `Initialize` (Anchor discriminator `afaf6d1f0d989bed`, 32-byte instruction data, 20 accounts).
 
 It reports the pool, creator, token mints, and vault accounts using the documented account positions. It does not decode Raydium CPMM `InitializeWithPermission` yet. A recognized instruction is only an instruction candidate; it does not verify that the resulting pool exists or independently verify TVL, reserves, or age.
