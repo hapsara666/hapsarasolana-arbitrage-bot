@@ -101,7 +101,7 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         tick = addr(key32(8))
         snap = {"context_slot": 500, "accounts": [
             {"address": pool, "exists": True, "account": account(make_pool())},
-            {"address": tick, "exists": True, "account": account(make_tick_array())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(6)))},
         ]}
         with self.assertRaisesRegex(ValueError, "different Whirlpool pool"):
             decode_orca_snapshot(snap, pool, [tick])
