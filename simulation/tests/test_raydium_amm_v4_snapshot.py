@@ -174,6 +174,15 @@ class RaydiumAmmV4SnapshotTests(unittest.TestCase):
             (4900 * 997) // (8800 + 997),
         )
 
+        with self.assertRaisesRegex(ValueError, "too small after pool fee rounding"):
+            quote_raydium_amm_v4_exact_in(
+                result, self.base_mint, self.quote_mint, 1, current_slot=501,
+            )
+        with self.assertRaisesRegex(ValueError, "fit a positive u64"):
+            quote_raydium_amm_v4_exact_in(
+                result, self.base_mint, self.quote_mint, 2**64, current_slot=501,
+            )
+
     def test_rejects_wrong_pool_owner(self):
         self.accounts[self.pool_address] = rpc_account("WRONG_PROGRAM", make_pool(self.bump))
         with self.assertRaisesRegex(ValueError, "owner"):
