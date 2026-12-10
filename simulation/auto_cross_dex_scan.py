@@ -500,6 +500,23 @@ def main():
     print(f"Pairs quoted: {result['scanned_pair_count']} (limit {args.max_pairs})")
     if result["unmapped_dex_ids"]:
         print("DEX IDs without explicit mapping:", ", ".join(result["unmapped_dex_ids"]))
+    if result.get("raydium_cpmm_local_quotes"):
+        print("RAYDIUM CPMM LOCAL SNAPSHOT QUOTES:")
+        for address, item in result["raydium_cpmm_local_quotes"].items():
+            print("  ", address, "|", item["status"])
+            if item.get("local_quote"):
+                quote = item["local_quote"]
+                print("    SOL input raw:", quote["input_amount_raw"],
+                      "| token output raw:", quote["output_amount_raw"],
+                      "| pool fee raw:", quote["pool_fee_raw"],
+                      "| slot:", item["context_slot"], "->", item["current_slot"])
+            elif item.get("reason"):
+                print("    Reason:", item["reason"])
+    elif os.environ.get("SOLANA_RPC_URL"):
+        print("Raydium CPMM local preview: no selected Raydium pool was verified.")
+    else:
+        print("Raydium CPMM local preview skipped: SOLANA_RPC_URL is not configured.")
+
     if not result["reports"]:
         print("No eligible same-mint, same-quote-token cross-DEX pairs found.")
     for item in result["reports"]:
