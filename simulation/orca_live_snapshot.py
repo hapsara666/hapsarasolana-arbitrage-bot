@@ -56,22 +56,15 @@ def derive_orca_oracle_address(pool_address: str) -> str:
     )
 
 
-def derive_orca_tick_array_addresses(
-    pool_address: str,
-    tick_current_index: int,
-    tick_spacing: int,
-    *,
-    array_count: int = 6,
-) -> list[str]:
-    """Derive a contiguous window of fixed tick-array PDAs around current tick."""
+def _orca_tick_array_start_indexes(
+    tick_current_index: int, tick_spacing: int, array_count: int,
+) -> list[int]:
     if isinstance(tick_current_index, bool) or not isinstance(tick_current_index, int):
         raise ValueError("tick_current_index must be an integer")
     if isinstance(tick_spacing, bool) or not isinstance(tick_spacing, int) or not 1 <= tick_spacing <= 65535:
         raise ValueError("tick_spacing must be a positive u16")
     if isinstance(array_count, bool) or not isinstance(array_count, int) or not 1 <= array_count <= 6:
         raise ValueError("array_count must be between one and six")
-    pool_key = _base58_decode_32(pool_address)
-    program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
     if not MIN_TICK_INDEX <= tick_current_index <= MAX_TICK_INDEX:
         raise ValueError("tick_current_index is outside Orca's supported tick range")
     width = TICKS_PER_ARRAY * tick_spacing
@@ -81,18 +74,30 @@ def derive_orca_tick_array_addresses(
     min_start = MIN_TICK_INDEX + (abs(MIN_TICK_INDEX) % width) - width
     max_start = (MAX_TICK_INDEX // width) * width
     if array_count == 1:
-        starts = [current_start]
-    else:
-        left_count = (array_count - 1) // 2
-        first = current_start - left_count * width
-        first = max(min_start, min(first, max_start - (array_count - 1) * width))
-        starts = [first + i * width for i in range(array_count)]
-    addresses = []
-    for start in starts:
-        addresses.append(_find_program_address(
-            (b"tick_array", pool_key, str(start).encode("utf-8")),
-            program_id,
-        ))
+        return [current_start]
+    left_count = (array_count - 1) // 2
+    first = current_start - left_count * width
+    first = max(min_start, min(first, max_start - (array_count - 1) * width))
+    return [first + i * width for i in range(array_count)]
+
+
+def derive_orca_tick_array_addresses(
+    pool_address: str,
+    tick_current_index: int,
+    tick_spacing: int,
+    *,
+    array_count: int = 6,
+) -> list[str]:
+    """Derive a contiguous window of fixed tick-array PDAs around current tick."""
+    pool_key = _base58_decode_32(pool_address)
+    program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
+    starts = _orca_tick_array_start_indexes(tick_current_index, tick_spacing, array_count)
+    addresses = [
+        _find_program_address(
+            (b"tick_array", pool_key, str(start).encode("utf-8")), program_id,
+        )
+        for start in starts
+    ]
     if len(set(addresses)) != len(addresses):
         raise ValueError("Derived duplicate Orca tick-array addresses")
     return addresses
@@ -124,6 +129,9 @@ def fetch_orca_whirlpool_snapshot(
     mint_b = _address_from_key_b64(pool["token_mint_b_bytes_b64"])
     if expected_mints is not None and set(expected_mints) != {mint_a, mint_b}:
         raise ValueError("Orca pool token mints do not match the discovered pool pair")
+    tick_array_starts = _orca_tick_array_start_indexes(
+        pool["tick_current_index"], pool["tick_spacing"], tick_array_count,
+    )
     tick_arrays = derive_orca_tick_array_addresses(
         pool_address, pool["tick_current_index"], pool["tick_spacing"],
         array_count=tick_array_count,
@@ -150,6 +158,7 @@ def fetch_orca_whirlpool_snapshot(
         mint_a_address=mint_a,
         mint_b_address=mint_b,
         validate_vaults=True,
+        tick_array_start_indexes=tick_array_starts,
     )
     decoded["status"] = "ORCA_SAME_SLOT_SNAPSHOT_VALIDATED"
     decoded["snapshot_account_count"] = len(addresses)
