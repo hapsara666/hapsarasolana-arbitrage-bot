@@ -24,7 +24,7 @@ def b58decode(value):
     for char in value:
         number = number * 58 + alphabet.index(char)
     raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
-    return b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
+    return b"\x00" * (len(value) - len(value.lstrip("1"))) + raw
 
 
 def put(data, offset, value):
