@@ -42,6 +42,11 @@ def make_tick_array(pool_key=key32(7), start=0):
     struct.pack_into("<i", b, 8, start)
     b[13:29] = (-123).to_bytes(16, "little", signed=True)
     b[29:45] = (456).to_bytes(16, "little")
+    b[45:61] = (789).to_bytes(16, "little")
+    b[61:77] = (987).to_bytes(16, "little")
+    b[77:93] = (111).to_bytes(16, "little")
+    b[93:109] = (222).to_bytes(16, "little")
+    b[109:125] = (333).to_bytes(16, "little")
     b[12 + 88 * 113:12 + 88 * 113 + 32] = pool_key
     return bytes(b)
 
@@ -87,6 +92,9 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         self.assertEqual(len(decoded["ticks"]), 88)
         self.assertEqual(decoded["ticks"][0]["liquidity_net"], -123)
         self.assertEqual(decoded["ticks"][0]["liquidity_gross"], 456)
+        self.assertEqual(decoded["ticks"][0]["fee_growth_outside_a"], 789)
+        self.assertEqual(decoded["ticks"][0]["fee_growth_outside_b"], 987)
+        self.assertEqual(decoded["ticks"][0]["reward_growths_outside"], [111, 222, 333])
 
     def test_rejects_wrong_tick_array_discriminator(self):
         with self.assertRaisesRegex(ValueError, "discriminator"):
@@ -117,6 +125,28 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         self.assertEqual(result["status"], "ORCA_ACCOUNTS_DECODED_NOT_QUOTED")
         self.assertEqual(result["context_slot"], 500)
         self.assertFalse(result["quote_eligible"])
+
+    def test_rejects_unaligned_tick_array_start(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7), start=1))},
+        ]}
+        with self.assertRaisesRegex(ValueError, "not aligned"):
+            decode_orca_snapshot(snap, pool, [tick])
+
+    def test_rejects_boolean_context_slot_and_more_than_six_arrays(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        snap = {"context_slot": True, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+        ]}
+        with self.assertRaisesRegex(ValueError, "context-bearing"):
+            decode_orca_snapshot(snap, pool, [tick])
+        with self.assertRaisesRegex(ValueError, "one and six"):
+            decode_orca_snapshot({"context_slot": 500}, pool, [tick] * 7)
 
     def test_adaptive_pool_requires_oracle(self):
         pool = addr(key32(7))
