@@ -149,8 +149,10 @@ def quote_exact_in(pool: ConstantProductPoolSnapshot, input_mint: str,
     else:
         raise ValueError("Requested mint pair does not match this exact pool")
 
-    fee_raw = (amount * pool.fee_bps) // BPS_DENOMINATOR
-    amount_after_fee = amount - fee_raw
+    # Floor the post-fee input (equivalently round the fee up) so
+    # integer rounding never overstates the amount entering the curve.
+    amount_after_fee = (amount * (BPS_DENOMINATOR - pool.fee_bps)) // BPS_DENOMINATOR
+    fee_raw = amount - amount_after_fee
     if amount_after_fee <= 0:
         raise ValueError("Input amount is too small after pool fee rounding")
     output_raw = (reserve_out * amount_after_fee) // (reserve_in + amount_after_fee)
