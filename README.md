@@ -165,8 +165,8 @@ The starting/ending token is fixed to wrapped SOL (WSOL); enter the amount in hu
   quote-token output.
 - Jupiter quote outputs already include route/DEX swap fees; do not subtract
   those fees a second time.
-- Configured network fee, priority fee and safety buffer are converted from USD
-  to quote-token raw units and deducted from the conservative round-trip result.
+- Network fee, priority fee and safety buffer are entered directly in SOL
+  and converted to WSOL raw units (9 decimals) before being deducted.
 - Both directions are tested. A route is called net-positive only if its
   conservative minimum output exceeds the starting amount plus estimated costs.
 - The program rejects routes whose reported route-plan DEX labels do not match
