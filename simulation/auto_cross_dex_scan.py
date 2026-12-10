@@ -199,11 +199,35 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         {"base_mint": mint, "venues": sorted(venues), "pool_count": base_pool_counts[mint]}
         for mint, venues in sorted(base_venues.items()) if len(venues) > 1
     ]
+    all_venues_by_mint: dict[str, set[str]] = defaultdict(set)
+    all_pool_counts_by_mint: dict[str, int] = defaultdict(int)
+    base_mints_by_dex: dict[str, set[str]] = defaultdict(set)
+    base_pools_by_dex: dict[str, int] = defaultdict(int)
+    for pool in pools:
+        if str(getattr(pool, "quote_mint", "") or "") != quote_mint:
+            continue
+        dex_id = str(getattr(pool, "dex_id", "") or getattr(pool, "dex", "") or "unknown")
+        base_mint = str(getattr(pool, "base_mint", "") or "")
+        if not base_mint:
+            continue
+        base_mints_by_dex[dex_id].add(base_mint)
+        base_pools_by_dex[dex_id] += 1
+        all_venues_by_mint[base_mint].add(dex_id)
+        all_pool_counts_by_mint[base_mint] += 1
+    shared_all_dexes = [
+        {"base_mint": mint, "dex_ids": sorted(venues), "pool_count": all_pool_counts_by_mint[mint]}
+        for mint, venues in sorted(all_venues_by_mint.items()) if len(venues) > 1
+    ]
     pool_diagnostics = {
         "pool_count_by_dex_id": dict(sorted(dex_counts.items(), key=lambda item: (-item[1], item[0].casefold()))),
         "pool_count_by_quote_mint": dict(sorted(quote_counts.items(), key=lambda item: (-item[1], item[0]))),
         "mapped_pools_with_requested_quote_mint": mapped_quote_pool_count,
         "shared_base_mints_across_mapped_dexes": shared_mints,
+        "base_mint_coverage_by_dex_id": {
+            dex_id: {"unique_base_mints": len(mints), "pool_count": base_pools_by_dex[dex_id]}
+            for dex_id, mints in sorted(base_mints_by_dex.items())
+        },
+        "shared_base_mints_across_all_dex_ids": shared_all_dexes,
         "token_decimal_counts": dict(sorted(decimal_counts.items())),
         "excluded_unknown_token_decimals": excluded_unknown_decimals,
         "excluded_out_of_range_token_decimals": excluded_out_of_range_decimals,
@@ -350,6 +374,16 @@ def main():
     })
     print("Pools by DEX ID:", diag["pool_count_by_dex_id"])
     print("Pools by quote mint:", diag["pool_count_by_quote_mint"])
+    discovery_mints = result.get("discovery_mint_diagnostics", {})
+    if discovery_mints:
+        print("DISCOVERY WSOL MINT COVERAGE (before TVL/age filters):", discovery_mints)
+    print("WSOL BASE MINT COVERAGE BY DEX ID (after token-decimal filter):", diag["base_mint_coverage_by_dex_id"])
+    if diag["shared_base_mints_across_all_dex_ids"]:
+        print("Shared base mints across all DEX IDs:")
+        for item in diag["shared_base_mints_across_all_dex_ids"][:20]:
+            print(f"  {item['base_mint']}: dex_ids={item['dex_ids']} pools={item['pool_count']}")
+    else:
+        print("Shared base mints across all DEX IDs: none")
     print(f"Mapped pools with requested quote mint: {diag['mapped_pools_with_requested_quote_mint']}")
     if diag["shared_base_mints_across_mapped_dexes"]:
         print("Shared base mints across mapped DEXes:")
