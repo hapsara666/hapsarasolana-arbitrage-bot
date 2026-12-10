@@ -72,6 +72,11 @@ class AutoCrossDexScanTests(unittest.TestCase):
         self.assertEqual(calls[0][0][1], "A")
         self.assertEqual(calls[0][0][2], 100_000_000)
         self.assertEqual(result["reports"][0]["status"], "NET_POSITIVE_AFTER_ESTIMATED_COSTS")
+        self.assertEqual(result["pool_diagnostics"]["mapped_pools_with_requested_quote_mint"], 2)
+        self.assertEqual(
+            result["pool_diagnostics"]["shared_base_mints_across_mapped_dexes"][0]["base_mint"],
+            "A",
+        )
         self.assertFalse(result["transactions_sent"])
 
     def test_rejects_label_not_in_current_jupiter_map(self):
