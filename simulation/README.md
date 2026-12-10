@@ -448,3 +448,36 @@ also invokes this adapter for selected Raydium candidates when
 preview only after on-chain verification. This preview is not a two-pool
 arbitrage cycle; Jupiter quotes remain restricted by DEX label and are not
 guaranteed to use the indexed pool addresses.
+
+
+## Raydium AMM v4 account verification (read-only foundation)
+
+The protocol_pool_decoder.py module now decodes the 752-byte Raydium AMM v4
+LiquidityStateV4/AmmInfo state using the public SDK layout.
+raydium_amm_v4_snapshot.py performs a first pool read to discover
+vault/mint addresses, then reads the pool and all four dependent token accounts
+together at one final RPC context slot. It verifies:
+- The AMM v4 program owner and exact 752-byte state size.
+- The canonical shared "amm authority" PDA and the pool's stored bump.
+- Classic SPL Token mint and vault account ownership, mint identities,
+  initialized state, decimals, and vault authority.
+- The pool's on-chain swap fee and PnL-share fractions, without substituting
+  the usual 0.25% default.
+- Positive reserves after subtracting the on-chain need_take_pnl counters.
+- The enum-based AMM status and pool_open_time gate.
+
+**Important:** this first AMM v4 stage verifies pool state and reserves but
+intentionally does **not** emit local swap quotes. AMM v4's fee/PnL rounding
+path must be implemented and tested against protocol behavior before the
+scanner can use it as a quote source. Token-2022 is not accepted by this
+adapter. No OpenBook reserve contribution is assumed; the current Raydium
+documentation describes the OpenBook dependency as removed.
+
+The new tests cover state decoding, fee fields, PDA derivation, mint/vault
+validation, PnL-adjusted reserves, status gating, stale snapshots, and the
+two-read/one-final-context fetch pattern.
+
+References:
+- Raydium AMM v4 account layout and status: https://github.com/raydium-io/raydium-docs-v1/blob/main/products/amm-v4/accounts.mdx
+- Raydium AMM v4 fee fields and PnL accounting: https://github.com/raydium-io/raydium-docs-v1/blob/main/products/amm-v4/fees.mdx
+- Raydium SDK v2 LiquidityStateV4 layout: https://github.com/raydium-io/raydium-sdk-V2/blob/master/src/raydium/liquidity/layout.ts
