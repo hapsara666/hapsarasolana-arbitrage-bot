@@ -218,6 +218,37 @@ class AutoCrossDexScanTests(unittest.TestCase):
         )
         self.assertFalse(result["reports"][0]["jupiter_quote_pool_specific"])
 
+    def test_opt_in_priority_fee_estimate_is_advisory_not_applied_to_net_profit(self):
+        fee_calls = []
+        result = run_auto_scan(
+            amount=Decimal("0.1"), quote_mint=WSOL_MINT, quote_decimals=9,
+            dex_map={"raydium": "Raydium", "orca": "Orca V2"},
+            pool_fetcher=lambda **kwargs: {
+                "pools": [pool("raydium"), pool("orca")],
+                "source_counts": {}, "source_errors": {},
+            },
+            labels_fetcher=lambda: {"p1": "Raydium", "p2": "Orca V2"},
+            token_decimals_fetcher=lambda mints: {"MINT_A": 6},
+            quote_scanner=lambda *args, **kwargs: [{
+                "status": "NO_NET_EDGE", "net_profit_quote_raw": -1,
+                "route": "Raydium -> Orca",
+            }],
+            priority_fee_fetcher=lambda accounts: (
+                fee_calls.append(accounts) or [1000, 2000]
+            ),
+            estimate_priority_fees=True,
+            priority_fee_compute_units=200_000,
+            priority_fee_percentile=75,
+        )
+        self.assertEqual(fee_calls, [["raydium_POOL", "orca_POOL"]])
+        estimate = result["reports"][0]["priority_fee_estimate"]
+        self.assertEqual(estimate["status"], "ESTIMATE_AVAILABLE")
+        self.assertEqual(estimate["priority_fee_lamports"], 400)
+        self.assertEqual(estimate["estimated_total_fee_lamports"], 5400)
+        self.assertFalse(estimate["cost_model_applied"])
+        self.assertFalse(result["priority_fee_cost_model_applied"])
+        self.assertTrue(result["priority_fee_estimation_enabled"])
+
     def test_base_token_decimal_filter_accepts_six_through_nine(self):
         pools = [pool("raydium", base="MINT6"), pool("orca", base="MINT9"),
                  pool("meteora", base="MINT5"), pool("pump", base="MINT10"),
