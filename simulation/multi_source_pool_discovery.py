@@ -457,17 +457,39 @@ def fetch_multi_source_pools(
         "deduplicated_pools": len(deduped), "below_min_tvl": 0,
         "too_old": 0, "future_or_negative_age": 0, "eligible": 0,
     }
+    # Count unique pools by their normalized DEX ID after address deduplication.
+    # This makes source-level "accepted" counts distinguishable from pools that
+    # survive the shared TVL/age filters.
+    source_record_counts_by_dex: dict[str, int] = {}
+    for source_items in source_pools.values():
+        for source_pool in source_items:
+            dex_key = str(source_pool.dex_id or source_pool.dex or "unknown")
+            source_record_counts_by_dex[dex_key] = source_record_counts_by_dex.get(dex_key, 0) + 1
+
+    filter_by_dex: dict[str, dict[str, int]] = {}
     eligible = []
     for pool in deduped.values():
+        dex_key = str(pool.dex_id or pool.dex or "unknown")
+        dex_stats = filter_by_dex.setdefault(dex_key, {
+            "unique_after_dedup": 0, "below_min_tvl": 0,
+            "too_old": 0, "future_or_negative_age": 0, "eligible": 0,
+        })
+        dex_stats["unique_after_dedup"] += 1
         if pool.tvl_usd < min_tvl_usd:
             filter_stats["below_min_tvl"] += 1
+            dex_stats["below_min_tvl"] += 1
         elif pool.age_seconds < 0:
             filter_stats["future_or_negative_age"] += 1
+            dex_stats["future_or_negative_age"] += 1
         elif pool.age_seconds > max_age_seconds:
             filter_stats["too_old"] += 1
+            dex_stats["too_old"] += 1
         else:
             eligible.append(pool)
             filter_stats["eligible"] += 1
+            dex_stats["eligible"] += 1
+    filter_stats["filter_diagnostics_by_dex"] = dict(sorted(filter_by_dex.items()))
+    filter_stats["source_records_by_dex"] = dict(sorted(source_record_counts_by_dex.items()))
     eligible.sort(key=lambda pool: pool.age_seconds)
 
     def count_values(items, attr):
