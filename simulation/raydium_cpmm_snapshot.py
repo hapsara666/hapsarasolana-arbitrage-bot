@@ -56,6 +56,25 @@ def _encode_pubkey(raw: bytes) -> str:
     return "1" * zeroes + encoded
 
 
+
+def _raw_mint_account(account: dict[str, Any], expected_program: str) -> tuple[int, int]:
+    if not isinstance(account, dict) or account.get("owner") != expected_program:
+        raise ValueError("Mint account owner does not match the pool token-program field")
+    data = account.get("data")
+    if not isinstance(data, list) or len(data) < 2 or data[1] != "base64" or not isinstance(data[0], str):
+        raise ValueError("Mint account must contain base64 account data")
+    try:
+        raw = base64.b64decode(data[0], validate=True)
+    except (ValueError, TypeError):
+        raise ValueError("Mint account data is invalid base64") from None
+    if len(raw) < 82:
+        raise ValueError("Mint account is shorter than the SPL mint base layout")
+    decimals = raw[44]
+    initialized = raw[45]
+    if initialized != 1:
+        raise ValueError("Token mint account is not initialized")
+    return decimals, len(raw)
+
 def build_raydium_cpmm_snapshot(
     snapshot: dict[str, Any],
     pool_address: str,
@@ -136,10 +155,10 @@ def build_raydium_cpmm_snapshot(
         "vaults": [
             {"address": vault0_address, "mint": mint0, "authority": authority0,
              "raw_amount": str(reserve0), "decimals": pool_state["mint_0_decimals"],
-             "token_program": token_program0, "account_data_size": size0},
+             "token_program": token_program0, "account_data_size": size0, "mint_account_data_size": mint0_size},
             {"address": vault1_address, "mint": mint1, "authority": authority1,
              "raw_amount": str(reserve1), "decimals": pool_state["mint_1_decimals"],
-             "token_program": token_program1, "account_data_size": size1},
+             "token_program": token_program1, "account_data_size": size1, "mint_account_data_size": mint1_size},
         ],
         "fee_bps": fee_bps,
         "vault_authority_pda_check": "NOT_IMPLEMENTED_BLOCKING_FOR_PRODUCTION_USE",
