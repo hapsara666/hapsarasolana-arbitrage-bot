@@ -39,8 +39,8 @@ def _raw_data(account: dict[str, Any], expected_owner: str, label: str) -> bytes
 
 def _decode_mint(account: dict[str, Any], mint: str, token_program: str) -> dict[str, Any]:
     raw = _raw_data(account, token_program, "Mint")
-    if len(raw) < 82 or _base58_encode(raw[:32]) != mint:
-        raise ValueError("Mint account address or base layout is invalid")
+    if len(raw) < 82:
+        raise ValueError("Mint account is shorter than the SPL mint base layout")
     if raw[45] != 1:
         raise ValueError("Mint account is not initialized")
     return {"mint": mint, "decimals": raw[44], "initialized": True}
