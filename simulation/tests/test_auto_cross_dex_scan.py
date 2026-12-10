@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -41,7 +42,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             resources.append({
                 "id": "solana_" + address, "type": "pool",
                 "attributes": {"address": address, "name": "AAA/USDC",
-                    "reserve_in_usd": tvl, "pool_created_at": "2026-12-10T00:00:00Z",
+                    "reserve_in_usd": tvl, "pool_created_at": datetime.now(timezone.utc).isoformat(),
                     "base_token_price_usd": price},
                 "relationships": {
                     "dex": {"data": {"id": dex_id, "type": "dex"}},
