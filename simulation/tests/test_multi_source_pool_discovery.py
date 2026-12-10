@@ -181,6 +181,44 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
         self.assertIn("GeckoTerminal", result["source_errors"])
         self.assertEqual(result["source_counts"]["Raydium API"], 1)
 
+    @patch("multi_source_pool_discovery.fetch_dexscreener_token_pools", return_value=[])
+    @patch("multi_source_pool_discovery.fetch_raydium_pools")
+    @patch("multi_source_pool_discovery.parse_pool")
+    @patch("multi_source_pool_discovery.fetch_new_pools")
+    def test_reports_pool_filter_diagnostics_by_dex(
+        self, mocked_gecko_payload, mocked_parse, mocked_raydium, mocked_dex
+    ):
+        def make_pool(dex_id, address, tvl, age):
+            return discovery.DiscoveredPool(
+                dex=dex_id, dex_id=dex_id, address=address, pair=f"{address}/SOL",
+                base_mint=f"MINT_{address}", base_symbol=address,
+                quote_symbol="SOL", tvl_usd=tvl, age_seconds=age,
+                base_price_usd=None, quote_mint=USDC,
+            )
+
+        gecko_pool = make_pool("orca", "ORCA_OK", 500, 30)
+        mocked_gecko_payload.return_value = {"data": [{}], "included": []}
+        mocked_parse.return_value = gecko_pool
+        mocked_raydium.return_value = [
+            make_pool("raydium", "RAY_OK", 500, 30),
+            make_pool("raydium", "RAY_OLD", 500, 1200),
+            make_pool("raydium", "RAY_LOW_TVL", 50, 30),
+        ]
+
+        result = discovery.fetch_multi_source_pools(
+            quote_mint=USDC, min_tvl_usd=200, max_age_seconds=900, now=NOW
+        )
+        by_dex = result["filter_diagnostics"]["filter_diagnostics_by_dex"]
+        self.assertEqual(by_dex["raydium"], {
+            "unique_after_dedup": 3, "below_min_tvl": 1,
+            "too_old": 1, "future_or_negative_age": 0, "eligible": 1,
+        })
+        self.assertEqual(by_dex["orca"]["eligible"], 1)
+        self.assertEqual(
+            result["filter_diagnostics"]["source_records_by_dex"],
+            {"orca": 1, "raydium": 3},
+        )
+
     def test_rejects_negative_dexscreener_interval(self):
         with self.assertRaises(ValueError):
             discovery.fetch_dexscreener_token_pools(
