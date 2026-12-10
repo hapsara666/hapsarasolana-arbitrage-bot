@@ -11,7 +11,7 @@ This repository branch contains an offline swap estimator and a separate read-on
 
 ## Requested filters
 - Minimum pool TVL: $200
-- Pool age: 0–5 minutes
+- Pool age: 0–15 minutes
 - DEXs: Raydium, Orca, Meteora
 - The offline estimator's sample route is USDC → SOL → USDC across two synthetic pools.
 - The estimator subtracts estimated network and priority fee costs.
@@ -83,3 +83,20 @@ python3 solana_rpc_websocket.py --programs 'Raydium CPMM=PROGRAM_ID,Orca=PROGRAM
 - The watchlist includes pool programs and launch/bonding-curve programs; not every watched program represents a conventional AMM pool. Program IDs and log formats can evolve. Verify IDs against protocol documentation before changing them.
 - WebSocket subscriptions are near-real-time event notifications, not a guarantee that every new pool is captured. Provider retention, commitment level, reconnect gaps, rate limits, and protocol coverage matter.
 - This watcher never signs or sends a transaction, never accesses a wallet, and never performs withdrawals.
+
+
+## End-to-end candidate analysis (read-only)
+
+New modules:
+- `transaction_decoder.py`: generic extraction of account keys, token mints, program IDs and transaction metadata from `getTransaction` JSON.
+- `candidate_pipeline.py`: fetches candidate transactions, requires an exact account-key match to an indexed new pool, and applies the $200 / 15-minute indexer filters.
+- `solana_rpc_websocket.py --analyze-candidates`: connects the event watcher to the candidate pipeline.
+
+Configure both private endpoints in your shell:
+```sh
+export SOLANA_WS_URL='wss://YOUR_PROVIDER_ENDPOINT'
+export SOLANA_RPC_URL='https://YOUR_PROVIDER_ENDPOINT'
+python -u solana_rpc_websocket.py --analyze-candidates --min-tvl 200 --max-age-minutes 15
+```
+
+This pipeline is an intermediate verification layer, not a venue-complete on-chain pool decoder. The generic decoder does not infer pool addresses from mints. An exact transaction account-key / indexer pool-address match is required. TVL and age are still indexer-reported, not independently recomputed from on-chain vault balances. Phoenix/OpenBook require order-book-specific decoding. No wallet, signer, transaction builder, swap, or withdrawal is included.
