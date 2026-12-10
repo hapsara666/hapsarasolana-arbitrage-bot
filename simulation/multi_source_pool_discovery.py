@@ -136,19 +136,35 @@ def _extract_raydium_records(payload: Any) -> list[dict[str, Any]]:
 def fetch_raydium_pools(
     *, quote_mint: str = DEFAULT_QUOTE_MINT, timeout: int = DEFAULT_TIMEOUT_SECONDS,
     now: datetime | None = None, page_size: int = 100,
+    seed_mints: list[str] | None = None, request_interval: float = 0.2,
 ) -> list[DiscoveredPool]:
     """Fetch the first liquidity-sorted Raydium API v3 pool page.
 
     The list is not a complete feed of every newly-created pool. A usable
     creation/open timestamp is required; unknown ages are deliberately skipped.
     """
-    query = urlencode({
+    if request_interval < 0:
+        raise ValueError("request_interval cannot be negative")
+    query_args = {
         "poolType": "all", "poolSortField": "liquidity", "sortType": "desc",
         "pageSize": min(max(int(page_size), 1), 1000), "page": 1,
-    })
-    payload = _get_json(RAYDIUM_POOL_LIST_URL + "?" + query, timeout)
+    }
+    seeds = list(dict.fromkeys(m for m in (seed_mints or []) if m and m != quote_mint))
+    urls = []
+    if seeds:
+        for mint in seeds:
+            params = dict(query_args)
+            params["mint1"] = mint
+            params["mint2"] = quote_mint
+            urls.append(RAYDIUM_POOL_LIST_URL.replace("/pools/info/list", "/pools/info/mint") + "?" + urlencode(params))
+    else:
+        urls.append(RAYDIUM_POOL_LIST_URL + "?" + urlencode(query_args))
     pools = []
-    for item in _extract_raydium_records(payload):
+    for url_index, url in enumerate(urls):
+        if url_index and request_interval:
+            time.sleep(request_interval)
+        payload = _get_json(url, timeout)
+        for item in _extract_raydium_records(payload):
         mint_a, mint_b = item.get("mintA"), item.get("mintB")
         oriented = _orient_pair(
             _token_field(mint_a, "address"), _token_field(mint_a, "symbol"),
@@ -167,9 +183,9 @@ def fetch_raydium_pools(
             tvl=item.get("tvl"), created_at=item.get("openTime"),
             price=None, now=now,
         )
-        if pool:
-            pools.append(pool)
-    return pools
+            if pool:
+                pools.append(pool)
+    return list({pool.address: pool for pool in pools}.values())
 
 
 def fetch_dexscreener_token_pools(
@@ -244,15 +260,17 @@ def fetch_multi_source_pools(
     except Exception as exc:
         source_errors["GeckoTerminal"] = str(exc)
 
+    seeds = list(seed_mints or [])
+    for pool in source_pools.get("GeckoTerminal", []):
+        seeds.append(pool.base_mint)
     try:
         source_pools["Raydium API"] = fetch_raydium_pools(
             quote_mint=quote_mint, timeout=timeout, now=now,
-            page_size=raydium_page_size,
+            page_size=raydium_page_size, seed_mints=seeds,
         )
     except Exception as exc:
         source_errors["Raydium API"] = str(exc)
 
-    seeds = list(seed_mints or [])
     for pool_list in source_pools.values():
         for pool in pool_list:
             seeds.append(pool.base_mint)
