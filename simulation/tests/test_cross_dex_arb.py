@@ -82,6 +82,17 @@ class CrossDexArbitrageTests(unittest.TestCase):
         )
         self.assertEqual(model.total_quote_raw(), 50_000)
 
+    def test_cost_rounding_never_understates_fractional_raw_fee(self):
+        from decimal import Decimal
+        model = CostModel(
+            network_fee_usd=Decimal("0.0000001"),
+            priority_fee_usd=Decimal("0"),
+            safety_buffer_usd=Decimal("0"),
+            quote_token_price_usd=Decimal("1"),
+            quote_decimals=6,
+        )
+        self.assertEqual(model.total_quote_raw(), 1)
+
     def test_same_dex_is_not_cross_dex(self):
         with self.assertRaises(ValueError):
             scan_cross_dex_pair("A", "B", 100, "Raydium", "raydium")
