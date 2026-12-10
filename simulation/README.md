@@ -268,8 +268,9 @@ The quote engine:
 - Never fetches wallet data, constructs instructions, signs, submits, or withdraws.
 
 Important limitations:
-- This first implementation supports **constant-product pools only** and is
-  not yet wired to the discovery scanner or live vault-account decoder.
+- This engine supports **constant-product pools only**. Raydium CPMM has a
+  protocol-aware same-slot adapter and exact-fee conversion helper; automatic
+  discovery-scanner integration is still pending.
 - The fee must be supplied from verified protocol/pool configuration; do not
   assume one fee applies to every pool on a DEX. Exact numerator/denominator
   fees are supported for Raydium CPMM.
@@ -438,6 +439,6 @@ print("Reserves:", [vault["raw_amount"] for vault in result["vaults"]])
 
 The initial discovery read and final coherent read are separate RPC requests;
 the final read is the only source of accepted pool/config/vault/mint values.
-No transaction is built, signed, or sent. The adapter is not yet wired into
-the automatic candidate scanner; it can be called directly for a known
-Raydium CPMM pool address while reserve/fee accounting and quote-engine integration remain pending.
+No transaction is built, signed, or sent. The adapter can be called directly
+for a known Raydium CPMM pool address and converted to a local quote snapshot
+when eligible. Automatic candidate-scanner integration remains pending.
