@@ -38,7 +38,7 @@ def _rpc(method: str, params: list, timeout: int = 20):
 def get_decoded_transaction(signature: str, attempts: int = 3):
     params = [signature, {
         "encoding": "jsonParsed", "commitment": "confirmed",
-        "maxSupportedTransactionVersion": 0
+        "maxSupportedTransactionVersion": 1
     }]
     last_error = None
     for attempt in range(attempts):
