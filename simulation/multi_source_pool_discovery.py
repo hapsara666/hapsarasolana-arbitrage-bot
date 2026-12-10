@@ -460,7 +460,11 @@ def fetch_multi_source_pools(
 
     try:
         payload = fetch_new_pools(timeout=timeout)
-        gecko_stats = {"records_seen": len(payload.get("data", [])), "parsed": 0}
+        gecko_stats = {
+            "records_seen": len(payload.get("data", [])), "parsed": 0,
+            "pages_fetched": payload.get("pages_fetched", 1),
+            "request_interval_seconds": payload.get("request_interval_seconds"),
+        }
         gecko_pools = []
         for resource in payload.get("data", []):
             pool = parse_pool(resource, payload.get("included", []), now)
