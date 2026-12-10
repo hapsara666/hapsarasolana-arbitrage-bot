@@ -210,3 +210,47 @@ The candidate pipeline distinguishes indexer filtering from actual on-chain veri
 Only `ONCHAIN_FILTER_PASS` is considered to have passed this verification stage. It is still a paper/simulation candidate, not an executable arbitrage opportunity or profit guarantee. The USD estimate is based on on-chain balances multiplied by third-party indexed prices, not a native price oracle. The age is the transaction blockTime and is not an independent read of the pool's creation slot.
 
 Discovery pagination is capped at five GeckoTerminal pages per refresh to balance broader coverage against public API rate limits. It remains an indexer-based discovery layer; WebSocket event hints and protocol-specific decoders are separate sources and must not be treated as complete coverage.
+
+
+## Two-sided cross-DEX quote engine
+
+Run a read-only, DEX-restricted round-trip quote simulation:
+
+\`\`\`sh
+cd ~/hapsarasolana-arbitrage-bot/simulation
+python cross_dex_arb.py --list-dexes
+python cross_dex_arb.py \\
+  --base-mint So11111111111111111111111111111111111111112 \\
+  --amount 100 \\
+  --dex-a Raydium \\
+  --dex-b "Orca V2"
+\`\`\`
+
+The quote token defaults to Solana USDC. The input amount is a human token
+amount; the program converts it to raw units using \`--quote-decimals\` (default
+6 for USDC). DEX labels must match Jupiter's current label map. The optional
+\`JUPITER_API_KEY\` environment variable is read privately; do not commit it.
+Without a key, keep the default request interval to respect the low keyless rate
+limit.
+
+The engine makes four sequential, quote-only requests: both legs for A-buy/B-sell
+and both legs for B-buy/A-sell. Each leg is restricted to one DEX using Jupiter
+Swap API v1 \`GET /quote\` and \`dexes=<label>\`. It requires a direct route and
+checks the returned route-plan labels. It never supplies \`taker\` and never
+calls \`/swap\`, \`/build\`, \`/order\`, \`/execute\`, or transaction submission.
+
+Net estimate:
+1. Use the buy leg's slippage-adjusted \`otherAmountThreshold\` as the sell leg's
+   input amount.
+2. Use the sell leg's \`otherAmountThreshold\` as conservative final output.
+3. Subtract configured network fee, priority fee, and safety buffer converted
+   into quote-token raw units.
+4. Report both directions, with a positive result only when conservative output
+   exceeds starting capital plus estimated costs.
+
+DEX fees are already reflected in Jupiter's quote output and must not be
+subtracted twice. Costs are user estimates, not measured transaction fees.
+Quotes are separate and non-atomic; this cannot guarantee both legs could fill
+at the quoted prices. A positive paper result is not a guaranteed profit or
+permission to trade. No wallet, private key, signer, transaction builder, or
+transaction sender is used.
