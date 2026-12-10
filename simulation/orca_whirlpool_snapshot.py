@@ -452,7 +452,7 @@ def _base58_decode_32(address: str) -> bytes:
         number = number * 58 + digit
     raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
     leading = len(address) - len(address.lstrip("1"))
-    raw = b"\\x00" * leading + raw
+    raw = b"\x00" * leading + raw
     if len(raw) != 32:
         raise ValueError("Solana address must decode to exactly 32 bytes")
     return raw
