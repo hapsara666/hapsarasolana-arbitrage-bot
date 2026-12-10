@@ -14,6 +14,46 @@ MAX_ACCOUNTS = 100
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
+def fetch_current_slot(
+    rpc_url: str | None = None,
+    commitment: str = "confirmed",
+    timeout: float = 15.0,
+) -> int:
+    """Read the current cluster slot without exposing the RPC endpoint."""
+    endpoint = rpc_url or os.environ.get("SOLANA_RPC_URL")
+    if not isinstance(endpoint, str) or not endpoint.startswith(("https://", "http://")):
+        raise ValueError("Set SOLANA_RPC_URL to an HTTP(S) Solana RPC endpoint")
+    if commitment not in {"confirmed", "finalized"}:
+        raise ValueError("commitment must be confirmed or finalized")
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        raise ValueError("timeout must be a positive number")
+    payload = {
+        "jsonrpc": "2.0", "id": 1, "method": "getSlot",
+        "params": [{"commitment": commitment}],
+    }
+    request = Request(endpoint, data=json.dumps(payload).encode("utf-8"),
+                      headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(1024 * 1024 + 1)
+    except Exception as exc:
+        raise RuntimeError(f"Solana RPC getSlot failed ({type(exc).__name__})") from None
+    if len(raw) > 1024 * 1024:
+        raise ValueError("Solana RPC getSlot response exceeded the safety limit")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("Solana RPC getSlot returned invalid JSON") from None
+    if not isinstance(body, dict) or body.get("error") is not None:
+        error = body.get("error") if isinstance(body, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+        raise RuntimeError(f"Solana RPC getSlot returned an error (code={code})")
+    slot = body.get("result")
+    if not isinstance(slot, int) or isinstance(slot, bool) or slot < 1:
+        raise ValueError("Solana RPC getSlot returned an invalid slot")
+    return slot
+
+
 def fetch_account_snapshot(
     addresses: list[str],
     rpc_url: str | None = None,
