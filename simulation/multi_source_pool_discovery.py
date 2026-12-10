@@ -27,6 +27,7 @@ DEXSCREENER_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana
 DEFAULT_QUOTE_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 DEFAULT_TIMEOUT_SECONDS = 15
 DEFAULT_DEXSCREENER_REQUEST_INTERVAL = 0.25
+MAX_TOKEN_MINTS_PER_SOURCE = 25
 
 
 def _get_json(url: str, timeout: int = DEFAULT_TIMEOUT_SECONDS) -> Any:
@@ -263,6 +264,8 @@ def fetch_multi_source_pools(
     seeds = list(seed_mints or [])
     for pool in source_pools.get("GeckoTerminal", []):
         seeds.append(pool.base_mint)
+    # Bound secondary API calls per scan to keep public endpoints rate-friendly.
+    seeds = list(dict.fromkeys(mint for mint in seeds if mint and mint != quote_mint))[:MAX_TOKEN_MINTS_PER_SOURCE]
     try:
         source_pools["Raydium API"] = fetch_raydium_pools(
             quote_mint=quote_mint, timeout=timeout, now=now,
@@ -274,6 +277,7 @@ def fetch_multi_source_pools(
     for pool_list in source_pools.values():
         for pool in pool_list:
             seeds.append(pool.base_mint)
+    seeds = list(dict.fromkeys(mint for mint in seeds if mint and mint != quote_mint))[:MAX_TOKEN_MINTS_PER_SOURCE]
     try:
         source_pools["DEX Screener"] = fetch_dexscreener_token_pools(
             seeds, quote_mint=quote_mint, timeout=timeout,
