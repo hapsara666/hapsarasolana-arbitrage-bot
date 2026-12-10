@@ -295,3 +295,53 @@ directions, verified-vault snapshot construction, stale/future snapshot
 rejection, unsupported curve rejection, exact two-pool routing, and the
 read-only/simulation-only flags. The GitHub integration cannot execute the
 test suite; run the command above locally and inspect the actual result.
+
+
+## Protocol-aware pool state decoders (read-only)
+
+The new `protocol_pool_decoder.py` module decodes account state returned by
+Solana RPC with `encoding=base64`. It verifies the account owner program,
+Anchor discriminator, and expected account size before reading positional
+fields.
+
+### Raydium CPMM
+- Decodes the current 637-byte `PoolState` account layout.
+- Extracts the AMM config address, both vaults, both mints, token programs,
+  mint decimals, swap-enabled status, accrued fee balances, and creator-fee mode.
+- Decodes the 236-byte `AmmConfig` account and preserves the exact fee-rate
+  integer and its 1,000,000 denominator; it does not round that rate to whole
+  basis points.
+- Cross-checks the pool's AMM config reference against the exact config
+  account address.
+- Creator-fee-enabled pools and pools with swaps disabled are not marked
+  quote-eligible by the current basic fee model.
+
+### PumpSwap
+- Decodes the 287-byte `Pool` account and extracts current base/quote mints,
+  vault addresses, LP supply, virtual quote reserves, and creator-fee state.
+- Decodes the 949-byte `GlobalConfig` account's informational fee fields and
+  buy/sell disable flags.
+- Does **not** mark PumpSwap quote-eligible: current buy/sell instructions
+  reference a separate `fee_config` account and protocol-specific fee-tier
+  logic. Pool creator-fee fields and global-config values alone are not enough
+  to safely calculate a complete swap quote.
+
+These are account-state decoders, not live RPC fetchers. They do not yet
+validate vault token-account mint/authority relationships as one atomic
+snapshot, derive the PumpSwap fee-config PDA, or integrate the decoded state
+into `local_quote_engine.py`. The next stage must fetch pool/config/vault
+accounts at a coherent context slot, validate all relationships, and implement
+the exact venue fee math before producing local swap quotes.
+
+### Decoder tests
+
+```sh
+cd ~/hapsarasolana-arbitrage-bot/simulation
+python -m unittest discover -s tests -v
+```
+
+References used for account layouts:
+- Raydium CPMM PoolState and AmmConfig source:
+  https://github.com/raydium-io/raydium-cp-swap/tree/master/programs/cp-swap/src/states
+- PumpSwap public IDL:
+  https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump_amm.json
