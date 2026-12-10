@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from decimal import Decimal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -114,6 +115,10 @@ def build_fee_estimate(samples: list[int], compute_unit_limit: int = 200_000,
         raise ValueError("signature_count must be a positive integer")
     if not isinstance(samples, list):
         raise ValueError("samples must be a list of micro-lamports/CU integers")
+    # Validate configuration even when the RPC has no samples.
+    estimate_priority_fee_lamports(0, compute_unit_limit)
+    if not isinstance(percentile, int) or isinstance(percentile, bool) or not 1 <= percentile <= 100:
+        raise ValueError("percentile must be an integer between 1 and 100")
     base_fee_lamports = DEFAULT_BASE_FEE_LAMPORTS_PER_SIGNATURE * signature_count
     if not samples:
         return {
@@ -144,7 +149,7 @@ def build_fee_estimate(samples: list[int], compute_unit_limit: int = 200_000,
         "base_fee_lamports": base_fee_lamports,
         "priority_fee_lamports": priority_fee_lamports,
         "estimated_total_fee_lamports": total_lamports,
-        "estimated_total_fee_sol": format(total_lamports / LAMPORTS_PER_SOL, ".12f"),
+        "estimated_total_fee_sol": format(Decimal(total_lamports) / Decimal(LAMPORTS_PER_SOL), ".12f"),
         "fee_source": "getRecentPrioritizationFees",
         "fee_is_estimate": True,
     }
