@@ -115,5 +115,43 @@ class LocalQuoteEngineTests(unittest.TestCase):
             )
 
 
+    def test_snapshot_factory_accepts_verified_vaults_without_usd_prices(self):
+        from local_quote_engine import snapshot_from_verified_vaults
+        verified = {
+            "status": "ONCHAIN_VAULTS_VERIFIED_PRICE_UNAVAILABLE",
+            "vaults": [
+                {"mint": TOKEN, "raw_amount": "2000000000", "decimals": 6},
+                {"mint": WSOL_MINT, "raw_amount": "1000000000", "decimals": 9},
+            ],
+        }
+        snapshot = snapshot_from_verified_vaults(
+            "PoolA", "raydium", verified, WSOL_MINT, TOKEN, 30, 100,
+        )
+        self.assertEqual(snapshot.reserve_a_raw, 1_000_000_000)
+        self.assertEqual(snapshot.reserve_b_raw, 2_000_000_000)
+        self.assertEqual(snapshot.decimals_a, 9)
+        self.assertEqual(snapshot.decimals_b, 6)
+
+    def test_snapshot_factory_rejects_unverified_or_mismatched_vaults(self):
+        from local_quote_engine import snapshot_from_verified_vaults
+        with self.assertRaisesRegex(ValueError, "successfully verified"):
+            snapshot_from_verified_vaults(
+                "PoolA", "raydium", {"status": "VAULT_ACCOUNT_MISSING", "vaults": []},
+                WSOL_MINT, TOKEN, 30, 100,
+            )
+        wrong_mints = {
+            "status": "ONCHAIN_VAULTS_VERIFIED",
+            "vaults": [
+                {"mint": WSOL_MINT, "raw_amount": "1000", "decimals": 9},
+                {"mint": OTHER, "raw_amount": "2000", "decimals": 6},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "do not match"):
+            snapshot_from_verified_vaults(
+                "PoolA", "raydium", wrong_mints, WSOL_MINT, TOKEN, 30, 100,
+            )
+
+
+
 if __name__ == "__main__":
     unittest.main()
