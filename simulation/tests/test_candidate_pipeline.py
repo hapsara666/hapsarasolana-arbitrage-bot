@@ -17,8 +17,22 @@ class CandidatePipelineTests(unittest.TestCase):
             with patch("candidate_pipeline.time") as mocked_time:
                 mocked_time.monotonic.return_value=0
                 result=analyze_candidate("sig")
-        self.assertEqual(result["status"],"INDEXER_FILTER_PASS")
+        self.assertEqual(result["status"],"ONCHAIN_UNVERIFIED")
         self.assertTrue(result["matches"][0]["indexer_filters_pass"])
+        self.assertEqual(result["onchain_verified_count"], 0)
+    @patch("candidate_pipeline._verify_match_onchain")
+    @patch("candidate_pipeline._recent_pool_payload")
+    @patch("candidate_pipeline.get_decoded_transaction")
+    def test_only_onchain_verified_candidate_can_pass(self, decoded, payload, verify):
+        decoded.return_value = {"account_keys": ["POOL1"], "token_mints": [], "program_ids": [], "block_time": 1796860800}
+        payload.return_value = {"data": [], "included": []}
+        verify.return_value = {"status": "ONCHAIN_VAULTS_VERIFIED", "combined_filter_pass": True}
+        with patch("candidate_pipeline.eligible_pools") as eligible:
+            from new_pool_scanner import DiscoveredPool
+            eligible.return_value = [DiscoveredPool("Raydium", "raydium", "POOL1", "A/USDC", "A", "A", "USDC", 500, 60, 1.0, "USDC", 1.0)]
+            result = analyze_candidate("sig")
+        self.assertEqual(result["status"], "ONCHAIN_FILTER_PASS")
+        self.assertEqual(result["onchain_filter_pass_count"], 1)
     @patch("candidate_pipeline._recent_pool_payload",return_value={"data":[],"included":[]})
     @patch("candidate_pipeline.get_decoded_transaction",return_value={"account_keys":["SOME_ACCOUNT"],"token_mints":["MINT1"],"program_ids":[]})
     def test_does_not_match_by_token_mint_alone(self, decoded, payload):
