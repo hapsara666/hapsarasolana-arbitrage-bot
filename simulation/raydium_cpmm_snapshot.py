@@ -20,7 +20,7 @@ from protocol_pool_decoder import (
     validate_raydium_cpmm_bundle,
     _base58_encode,
 )
-from solana_account_snapshot import account_from_snapshot, fetch_account_snapshot
+from solana_account_snapshot import account_from_snapshot, fetch_account_snapshot, fetch_current_slot
 from local_quote_engine import ConstantProductPoolSnapshot, WSOL_MINT
 
 SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
@@ -239,6 +239,7 @@ def build_raydium_cpmm_snapshot(
         "status": "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY",
         "pool_address": pool_address,
         "context_slot": slot,
+        "current_slot": current_slot,
         "commitment": snapshot.get("commitment"),
         "pool_state": pool_state,
         "config_state": config_state,
@@ -330,6 +331,8 @@ def fetch_raydium_cpmm_snapshot(
     reference_fields = ("amm_config", "vault_0", "vault_1", "mint_0", "mint_1")
     if any(first_pool[field] != final_pool[field] for field in reference_fields):
         raise ValueError("Raydium pool account references changed during snapshot discovery")
+    if current_slot is None:
+        current_slot = fetch_current_slot(rpc_url=rpc_url, commitment=commitment)
     result = build_raydium_cpmm_snapshot(
         final, pool_address, current_slot, max_slot_lag, expected_mints,
         current_unix_timestamp,
