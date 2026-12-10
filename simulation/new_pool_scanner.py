@@ -40,6 +40,8 @@ class DiscoveredPool:
     tvl_usd: float
     age_seconds: float
     base_price_usd: float | None
+    quote_mint: str | None = None
+    quote_price_usd: float | None = None
 
 
 def _included_index(included: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -96,7 +98,7 @@ def parse_pool(resource: dict[str, Any], included: list[dict[str, Any]],
     if not base_id or not quote_id:
         return None
     base_mint, base_symbol = _token_details(index, base_id)
-    _, quote_symbol = _token_details(index, quote_id)
+    quote_mint, quote_symbol = _token_details(index, quote_id)
 
     try:
         tvl = float(attrs.get("reserve_in_usd"))
@@ -118,6 +120,14 @@ def parse_pool(resource: dict[str, Any], included: list[dict[str, Any]],
     except (TypeError, ValueError):
         price = None
 
+    quote_price_value = attrs.get("quote_token_price_usd")
+    try:
+        quote_price = float(quote_price_value) if quote_price_value is not None else None
+        if quote_price is not None and quote_price <= 0:
+            quote_price = None
+    except (TypeError, ValueError):
+        quote_price = None
+
     address = str(attrs.get("address") or resource.get("id", "").removeprefix("solana_"))
     if not address:
         return None
@@ -132,6 +142,8 @@ def parse_pool(resource: dict[str, Any], included: list[dict[str, Any]],
         tvl_usd=tvl,
         age_seconds=age,
         base_price_usd=price,
+        quote_mint=quote_mint,
+        quote_price_usd=quote_price,
     )
 
 
