@@ -75,7 +75,7 @@ def _matching_pool_instruction(decoded: dict, pool_address: str):
     return None
 
 
-def _verify_match_onchain(decoded: dict, pool) -> dict:
+def _verify_match_onchain(decoded: dict, pool, min_tvl_usd: float, max_age_minutes: float) -> dict:
     instruction = _matching_pool_instruction(decoded, pool.address)
     if instruction is None:
         return {"status": "POOL_INSTRUCTION_LAYOUT_UNAVAILABLE", "vaults": []}
@@ -117,16 +117,12 @@ def _verify_match_onchain(decoded: dict, pool) -> dict:
     chain_age = verified.get("creation_age_minutes")
     if estimated_tvl is not None and chain_age is not None:
         verified["onchain_filter_pass"] = (
-            float(estimated_tvl) >= MIN_ONCHAIN_TVL_USD
-            and 0 <= chain_age <= MAX_ONCHAIN_AGE_MINUTES
+            float(estimated_tvl) >= min_tvl_usd
+            and 0 <= chain_age <= max_age_minutes
         )
     else:
         verified["onchain_filter_pass"] = None
     return verified
-
-
-MIN_ONCHAIN_TVL_USD = 200.0
-MAX_ONCHAIN_AGE_MINUTES = 15.0
 
 
 def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
@@ -153,7 +149,7 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
             "base_mint": pool.base_mint, "tvl_indexed_usd": pool.tvl_usd,
             "age_indexed_minutes": round(age_min, 3),
             "indexer_filters_pass": passed,
-            "onchain_verification": _verify_match_onchain(decoded, pool),
+            "onchain_verification": _verify_match_onchain(decoded, pool, min_tvl_usd, max_age_minutes),
         })
     passed = [x for x in matches if x["indexer_filters_pass"]]
     return {
