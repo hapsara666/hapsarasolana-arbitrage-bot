@@ -122,3 +122,19 @@ It reports the pool, creator, token mints, and vault accounts using the document
 References:
 - Raydium AMM v4 source: https://github.com/raydium-io/raydium-amm/blob/master/program/src/instruction.rs
 - Raydium CPMM official instruction reference: https://github.com/raydium-io/raydium-docs-v1/blob/main/products/cpmm/instructions.mdx
+
+
+## Orca Whirlpools pool initialization decoder
+
+The read-only transaction decoder recognizes three Orca Whirlpool pool initialization instructions:
+- `initialize_pool`: discriminator `5fb40aac54aee828`, 11 required accounts.
+- `initialize_pool_v2`: discriminator `cf2d57f21b3fcc43`, 14 required accounts.
+- `initialize_pool_with_adaptive_fee`: discriminator `8f5e604cac7c77c7`, 16 required accounts.
+
+It extracts the Whirlpool address, funder, ordered token mints, and token vaults from the documented account positions. Remaining accounts are permitted, so the decoder checks a minimum account count rather than requiring an exact count. These are instruction candidates only; pool state, successful account creation, TVL, vault balances, and age are not independently verified.
+
+References:
+- Orca Whirlpools client SDK: https://orca-so.github.io/whirlpools/ts/modules/_orca-so_whirlpools-client.html
+- Orca generated InitializePool V2 account layout and discriminator: https://docs.rs/orca_whirlpools_client/latest/src/orca_whirlpools_client/generated/instructions/initialize_pool_v2.rs.html
+- Orca generated adaptive-fee account layout and discriminator: https://docs.rs/orca_whirlpools_client/latest/src/orca_whirlpools_client/generated/instructions/initialize_pool_with_adaptive_fee.rs.html
+- Orca InitializePool account layout: https://docs.rs/orca_whirlpools_client/latest/orca_whirlpools_client/struct.InitializePool.html

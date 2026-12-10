@@ -98,3 +98,6 @@ The candidate pipeline report displays recognized PumpSwap `create_pool` details
 
 
 Raydium AMM v4 `initialize2` and Raydium CPMM `Initialize` instruction candidates are recognized by the read-only decoder. This does not independently verify pool account state, vault reserves, TVL, or age. See `simulation/README.md` for scope and references.
+
+
+Orca Whirlpools `initialize_pool`, `initialize_pool_v2`, and adaptive-fee pool initialization instruction candidates are now recognized by the read-only decoder. This is not independent pool-state, TVL, or vault-reserve verification; see `simulation/README.md`.

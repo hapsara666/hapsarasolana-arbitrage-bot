@@ -252,5 +252,76 @@ class TransactionDecoderTests(unittest.TestCase):
         self.assertEqual(out["raydium_cpmm_pool_creations"][0]["status"], "ACCOUNT_COUNT_MISMATCH")
 
 
+    def test_decodes_orca_initialize_pool(self):
+        from transaction_decoder import ORCA_WHIRLPOOLS_PROGRAM_ID, ORCA_INITIALIZE_POOL_DISCRIMINATOR
+        accounts = [f"ORCA{i}" for i in range(11)]
+        payload = {"result": {"transaction": {"signatures": ["orca-v1"],
+            "message": {"accountKeys": accounts + [ORCA_WHIRLPOOLS_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 11, "accounts": list(range(11)),
+                    "data": _base58_encode(ORCA_INITIALIZE_POOL_DISCRIMINATOR + bytes(19))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["orca_whirlpool_pool_creations"][0]
+        self.assertEqual(item["pool_address"], "ORCA4")
+        self.assertEqual(item["creator"], "ORCA3")
+        self.assertEqual(item["base_mint"], "ORCA1")
+        self.assertEqual(item["quote_mint"], "ORCA2")
+        self.assertEqual(item["vault_0"], "ORCA5")
+        self.assertEqual(item["vault_1"], "ORCA6")
+        self.assertEqual(item["status"], "INSTRUCTION_CANDIDATE")
+
+    def test_decodes_orca_initialize_pool_v2(self):
+        from transaction_decoder import ORCA_WHIRLPOOLS_PROGRAM_ID, ORCA_INITIALIZE_POOL_V2_DISCRIMINATOR
+        accounts = [f"ORCAV2{i}" for i in range(14)]
+        payload = {"result": {"transaction": {"signatures": ["orca-v2"],
+            "message": {"accountKeys": accounts + [ORCA_WHIRLPOOLS_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 14, "accounts": list(range(14)),
+                    "data": _base58_encode(ORCA_INITIALIZE_POOL_V2_DISCRIMINATOR + bytes(18))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["orca_whirlpool_pool_creations"][0]
+        self.assertEqual(item["pool_address"], "ORCAV26")
+        self.assertEqual(item["creator"], "ORCAV25")
+        self.assertEqual(item["base_mint"], "ORCAV21")
+        self.assertEqual(item["quote_mint"], "ORCAV22")
+        self.assertEqual(item["vault_0"], "ORCAV27")
+        self.assertEqual(item["vault_1"], "ORCAV28")
+
+    def test_decodes_orca_adaptive_fee_pool(self):
+        from transaction_decoder import ORCA_WHIRLPOOLS_PROGRAM_ID, ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DISCRIMINATOR
+        accounts = [f"ORCAAF{i}" for i in range(16)]
+        payload = {"result": {"transaction": {"signatures": ["orca-adaptive"],
+            "message": {"accountKeys": accounts + [ORCA_WHIRLPOOLS_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 16, "accounts": list(range(16)),
+                    "data": _base58_encode(ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DISCRIMINATOR + bytes(17))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["orca_whirlpool_pool_creations"][0]
+        self.assertEqual(item["pool_address"], "ORCAAF7")
+        self.assertEqual(item["creator"], "ORCAAF5")
+        self.assertEqual(item["base_mint"], "ORCAAF1")
+        self.assertEqual(item["quote_mint"], "ORCAAF2")
+        self.assertEqual(item["vault_0"], "ORCAAF9")
+        self.assertEqual(item["vault_1"], "ORCAAF10")
+
+    def test_rejects_orca_non_pool_instruction(self):
+        from transaction_decoder import ORCA_WHIRLPOOLS_PROGRAM_ID
+        accounts = [f"KEY{i}" for i in range(14)]
+        payload = {"result": {"transaction": {"signatures": ["orca-swap"],
+            "message": {"accountKeys": accounts + [ORCA_WHIRLPOOLS_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 14, "accounts": list(range(14)),
+                    "data": _base58_encode(bytes([1,2,3,4,5,6,7,8]) + bytes(18))}]}},
+            "meta": {"err": None}}}
+        self.assertEqual(decode_transaction(payload)["orca_whirlpool_pool_creations"], [])
+
+    def test_marks_orca_short_account_list_as_mismatch(self):
+        from transaction_decoder import ORCA_WHIRLPOOLS_PROGRAM_ID, ORCA_INITIALIZE_POOL_V2_DISCRIMINATOR
+        accounts = [f"KEY{i}" for i in range(13)]
+        payload = {"result": {"transaction": {"signatures": ["orca-short"],
+            "message": {"accountKeys": accounts + [ORCA_WHIRLPOOLS_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 13, "accounts": list(range(13)),
+                    "data": _base58_encode(ORCA_INITIALIZE_POOL_V2_DISCRIMINATOR + bytes(18))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["orca_whirlpool_pool_creations"][0]
+        self.assertEqual(item["status"], "ACCOUNT_COUNT_MISMATCH")
+        self.assertIsNone(item["pool_address"])
+
 if __name__ == "__main__":
     unittest.main()

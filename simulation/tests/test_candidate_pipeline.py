@@ -75,4 +75,15 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertIn("RAYDIUM CPMM INITIALIZE: INSTRUCTION_CANDIDATE", output.getvalue())
 
 
+    def test_report_displays_orca_pool_candidates(self):
+        report = {"status": "DECODED_NOT_MATCHED", "message": "No indexer match",
+            "decoded": {"account_keys": [], "token_mints": [], "program_ids": [],
+                "orca_whirlpool_pool_creations": [{"status": "INSTRUCTION_CANDIDATE",
+                    "pool_address": "ORCA_POOL", "creator": "FUNDER", "base_mint": "M0",
+                    "quote_mint": "M1", "account_count": 14, "minimum_account_count": 14}]}}
+        output = StringIO()
+        with redirect_stdout(output):
+            print_report(report)
+        self.assertIn("ORCA WHIRLPOOLS INITIALIZE: INSTRUCTION_CANDIDATE", output.getvalue())
+
 if __name__=="__main__": unittest.main()

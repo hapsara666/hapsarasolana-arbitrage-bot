@@ -22,6 +22,17 @@ RAYDIUM_CPMM_INITIALIZE_DISCRIMINATOR = bytes([175, 175, 109, 31, 13, 152, 155, 
 RAYDIUM_CPMM_INITIALIZE_DATA_LENGTH = 32
 RAYDIUM_CPMM_INITIALIZE_ACCOUNT_COUNT = 20
 
+ORCA_WHIRLPOOLS_PROGRAM_ID = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+ORCA_INITIALIZE_POOL_DISCRIMINATOR = bytes([95, 180, 10, 172, 84, 174, 232, 40])
+ORCA_INITIALIZE_POOL_ACCOUNT_COUNT = 11
+ORCA_INITIALIZE_POOL_DATA_LENGTH = 27
+ORCA_INITIALIZE_POOL_V2_DISCRIMINATOR = bytes([207, 45, 87, 242, 27, 63, 204, 67])
+ORCA_INITIALIZE_POOL_V2_ACCOUNT_COUNT = 14
+ORCA_INITIALIZE_POOL_V2_DATA_LENGTH = 26
+ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DISCRIMINATOR = bytes([143, 94, 96, 76, 172, 124, 119, 199])
+ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_ACCOUNT_COUNT = 16
+ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DATA_LENGTHS = (25, 33)
+
 
 def _pubkey(value: Any) -> str:
     if isinstance(value, str):
@@ -174,6 +185,72 @@ def _decode_raydium_cpmm_pool_creations(
     return candidates
 
 
+def _decode_orca_whirlpool_pool_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    candidates = []
+    layouts = (
+        {
+            "instruction": "initialize_pool",
+            "discriminator": ORCA_INITIALIZE_POOL_DISCRIMINATOR,
+            "min_accounts": ORCA_INITIALIZE_POOL_ACCOUNT_COUNT,
+            "data_lengths": (ORCA_INITIALIZE_POOL_DATA_LENGTH,),
+            "pool_index": 4, "mint_a_index": 1, "mint_b_index": 2,
+            "vault_a_index": 5, "vault_b_index": 6, "funder_index": 3,
+        },
+        {
+            "instruction": "initialize_pool_v2",
+            "discriminator": ORCA_INITIALIZE_POOL_V2_DISCRIMINATOR,
+            "min_accounts": ORCA_INITIALIZE_POOL_V2_ACCOUNT_COUNT,
+            "data_lengths": (ORCA_INITIALIZE_POOL_V2_DATA_LENGTH,),
+            "pool_index": 6, "mint_a_index": 1, "mint_b_index": 2,
+            "vault_a_index": 7, "vault_b_index": 8, "funder_index": 5,
+        },
+        {
+            "instruction": "initialize_pool_with_adaptive_fee",
+            "discriminator": ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DISCRIMINATOR,
+            "min_accounts": ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_ACCOUNT_COUNT,
+            "data_lengths": ORCA_INITIALIZE_POOL_ADAPTIVE_FEE_DATA_LENGTHS,
+            "pool_index": 7, "mint_a_index": 1, "mint_b_index": 2,
+            "vault_a_index": 9, "vault_b_index": 10, "funder_index": 5,
+        },
+    )
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != ORCA_WHIRLPOOLS_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or len(data) < 8:
+            continue
+        layout = next((item for item in layouts
+                       if data[:8] == item["discriminator"]
+                       and len(data) in item["data_lengths"]), None)
+        if layout is None:
+            continue
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) >= layout["min_accounts"]
+        def account_at(index):
+            return accounts[index] if len(accounts) > index else None
+        candidates.append({
+            "venue": "Orca Whirlpools",
+            "instruction": layout["instruction"],
+            "instruction_scope": scope,
+            "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "pool_address": account_at(layout["pool_index"]),
+            "creator": account_at(layout["funder_index"]),
+            "base_mint": account_at(layout["mint_a_index"]),
+            "quote_mint": account_at(layout["mint_b_index"]),
+            "vault_0": account_at(layout["vault_a_index"]),
+            "vault_1": account_at(layout["vault_b_index"]),
+            "account_count": len(accounts),
+            "minimum_account_count": layout["min_accounts"],
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "pool_state_verified": False,
+        })
+    return candidates
+
+
 def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("RPC transaction response must be an object")
@@ -220,5 +297,6 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
         "pump_swap_pool_creations": _decode_pumpswap_pool_creations(message, meta, raw_account_keys),
         "raydium_amm_v4_pool_creations": _decode_raydium_amm_v4_pool_creations(message, meta, raw_account_keys),
         "raydium_cpmm_pool_creations": _decode_raydium_cpmm_pool_creations(message, meta, raw_account_keys),
-        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4, and Raydium CPMM pool-initialization instruction recognition; pool state/TVL/age not verified",
+        "orca_whirlpool_pool_creations": _decode_orca_whirlpool_pool_creations(message, meta, raw_account_keys),
+        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, and Orca Whirlpools pool-initialization instruction recognition; pool state/TVL/age not verified",
     }
