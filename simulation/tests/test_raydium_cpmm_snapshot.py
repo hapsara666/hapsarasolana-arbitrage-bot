@@ -56,7 +56,7 @@ def make_pool():
     put(data, 72, key(3))
     put(data, 104, key(4))
     put(data, 168, key(5))
-    put(data, 200, key(6))
+    put(data, 200, b58decode("So11111111111111111111111111111111111111112"))
     token_program = b58decode(SPL_TOKEN_PROGRAM_ID)
     put(data, 232, token_program)
     put(data, 264, token_program)
