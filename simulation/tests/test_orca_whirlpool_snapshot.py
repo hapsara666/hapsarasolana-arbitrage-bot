@@ -26,8 +26,8 @@ def make_pool(tick_spacing=64, adaptive=False):
     struct.pack_into("<H", b, 43, tick_spacing + 1 if adaptive else tick_spacing)
     struct.pack_into("<H", b, 45, 300)
     struct.pack_into("<H", b, 47, 100)
-    struct.pack_into("<Q", b, 49, 1_000_000)
-    struct.pack_into("<Q", b, 65, 1 << 64)
+    b[49:65] = (1 << 80).to_bytes(16, "little")
+    b[65:81] = (1 << 64).to_bytes(16, "little")
     struct.pack_into("<i", b, 81, 0)
     b[101:133] = key32(1)
     b[133:165] = key32(2)
@@ -40,6 +40,8 @@ def make_tick_array(pool_key=key32(7), start=0):
     b = bytearray(9988)
     b[:8] = FIXED_TICK_ARRAY_DISCRIMINATOR
     struct.pack_into("<i", b, 8, start)
+    b[13:29] = (-123).to_bytes(16, "little", signed=True)
+    b[29:45] = (456).to_bytes(16, "little")
     b[12 + 88 * 113:12 + 88 * 113 + 32] = pool_key
     return bytes(b)
 
@@ -63,7 +65,7 @@ def addr(raw):
     while n:
         n, rem = divmod(n, 58)
         chars = alphabet[rem] + chars
-    return "1" * (len(raw) - len(raw.lstrip(b"\\x00"))) + (chars or "1")
+    return "1" * (len(raw) - len(raw.lstrip(b"\x00"))) + (chars or "1")
 
 
 class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
@@ -71,6 +73,7 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         decoded = decode_whirlpool_account(make_pool(adaptive=True))
         self.assertEqual(decoded["tick_spacing"], 64)
         self.assertEqual(decoded["fee_rate"], 300)
+        self.assertEqual(decoded["liquidity"], 1 << 80)
         self.assertTrue(decoded["adaptive_fee_enabled"])
         self.assertFalse(decoded["quote_eligible"])
 
@@ -82,6 +85,8 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         decoded = decode_fixed_tick_array_account(make_tick_array())
         self.assertEqual(decoded["start_tick_index"], 0)
         self.assertEqual(len(decoded["ticks"]), 88)
+        self.assertEqual(decoded["ticks"][0]["liquidity_net"], -123)
+        self.assertEqual(decoded["ticks"][0]["liquidity_gross"], 456)
 
     def test_rejects_wrong_tick_array_discriminator(self):
         with self.assertRaisesRegex(ValueError, "discriminator"):
@@ -100,6 +105,18 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         ]}
         with self.assertRaisesRegex(ValueError, "different Whirlpool pool"):
             decode_orca_snapshot(snap, pool, [tick])
+
+    def test_accepts_coherent_fixed_fee_pool_snapshot(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+        ]}
+        result = decode_orca_snapshot(snap, pool, [tick])
+        self.assertEqual(result["status"], "ORCA_ACCOUNTS_DECODED_NOT_QUOTED")
+        self.assertEqual(result["context_slot"], 500)
+        self.assertFalse(result["quote_eligible"])
 
     def test_adaptive_pool_requires_oracle(self):
         pool = addr(key32(7))
