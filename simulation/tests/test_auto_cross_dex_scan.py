@@ -169,6 +169,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
         self.assertFalse(result["reports"][0]["jupiter_quote_pool_specific"])
 
     def test_raydium_amm_v4_fallback_gets_exact_pool_local_quote(self):
+        from unittest.mock import patch
         calls = []
         def cpmm_fetcher(address, expected_mints):
             calls.append(("cpmm", address, expected_mints))
