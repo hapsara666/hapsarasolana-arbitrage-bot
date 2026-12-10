@@ -57,4 +57,5 @@ class OnchainPoolVerifierTests(unittest.TestCase):
         self.assertEqual(result["status"], "VAULT_NOT_PARSED_TOKEN_ACCOUNT")
 
 
-if __tests__:
+if __name__ == "__main__":
+    unittest.main()
