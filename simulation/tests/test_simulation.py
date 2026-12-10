@@ -11,7 +11,7 @@ class SimulationTests(unittest.TestCase):
 
     def test_minimum_liquidity_and_age(self):
         low = Pool("Meteora", "SOL", "USDC", .5, 75, 30, 1)
-        old = Pool("Orca", "SOL", "USDC", 100, 15000, 30, 6)
+        old = Pool("Orca", "SOL", "USDC", 100, 15000, 30, 16)
         self.assertEqual(eligible_pools([self.a, low, old]), [self.a])
 
     def test_costs_subtracted(self):
