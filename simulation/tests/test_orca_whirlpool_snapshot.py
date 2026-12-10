@@ -15,6 +15,9 @@ from orca_whirlpool_snapshot import (
     decode_fixed_tick_array_account,
     decode_oracle_account,
     decode_orca_snapshot,
+    _create_program_address,
+    _base58_decode_32,
+    _validate_whirlpool_pda,
 )
 
 
@@ -278,6 +281,36 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
         ]}
         with self.assertRaisesRegex(ValueError, "Vault A mint"):
             decode_orca_snapshot(snap, pool, [tick], validate_vaults=True)
+
+    def test_rejects_noncanonical_whirlpool_pda(self):
+        pool_data = decode_whirlpool_account(make_pool())
+        with self.assertRaisesRegex(ValueError, "canonical PDA"):
+            _validate_whirlpool_pda(addr(key32(7)), pool_data)
+
+    def test_vault_authority_must_match_pool_pda(self):
+        pool_data = decode_whirlpool_account(make_pool())
+        program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
+        seeds = (
+            b"whirlpool",
+            key32(9),
+            key32(1),
+            key32(3),
+            (64).to_bytes(2, "little"),
+        )
+        bump = None
+        expected = None
+        for candidate in range(255, -1, -1):
+            try:
+                expected = _create_program_address(
+                    seeds + (bytes((candidate,)),), program_id
+                )
+                bump = candidate
+                break
+            except ValueError:
+                continue
+        self.assertIsNotNone(expected)
+        pool_data["whirlpool_bump"] = bump
+        _validate_whirlpool_pda(addr(expected), pool_data)
 
     def test_decodes_whirlpool_layout_and_adaptive_flag(self):
         decoded = decode_whirlpool_account(make_pool(adaptive=True))
