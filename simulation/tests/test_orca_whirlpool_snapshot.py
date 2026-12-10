@@ -79,7 +79,7 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
 
     def test_rejects_wrong_pool_discriminator(self):
         with self.assertRaisesRegex(ValueError, "discriminator"):
-            decode_whirlpool_account(b"\\x00" * 653)
+            decode_whirlpool_account(b"\x00" * 653)
 
     def test_decodes_fixed_tick_array_and_pool_link(self):
         decoded = decode_fixed_tick_array_account(make_tick_array())
