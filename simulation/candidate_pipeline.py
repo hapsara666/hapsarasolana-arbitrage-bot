@@ -117,12 +117,12 @@ def _verify_match_onchain(decoded: dict, pool, min_tvl_usd: float, max_age_minut
     estimated_tvl = verified.get("estimated_tvl_usd")
     chain_age = verified.get("creation_age_minutes")
     if estimated_tvl is not None and chain_age is not None:
-        verified["onchain_filter_pass"] = (
+        verified["combined_filter_pass"] = (
             float(estimated_tvl) >= min_tvl_usd
             and 0 <= chain_age <= max_age_minutes
         )
     else:
-        verified["onchain_filter_pass"] = None
+        verified["combined_filter_pass"] = None
     return verified
 
 
