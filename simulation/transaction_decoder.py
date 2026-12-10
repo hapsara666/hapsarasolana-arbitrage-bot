@@ -125,6 +125,10 @@ def _decode_pumpswap_pool_creations(
             "creator": accounts[2] if len(accounts) > 2 else None,
             "base_mint": accounts[3] if len(accounts) > 3 else None,
             "quote_mint": accounts[4] if len(accounts) > 4 else None,
+            # PumpSwap create_pool IDL: pool_base_token_account=9,
+            # pool_quote_token_account=10. Only expose positions for valid layouts.
+            "vault_0": accounts[9] if count_valid else None,
+            "vault_1": accounts[10] if count_valid else None,
             "account_count": len(accounts),
             "expected_account_count": PUMPSWAP_CREATE_POOL_ACCOUNT_COUNT,
             "account_count_valid": count_valid,
