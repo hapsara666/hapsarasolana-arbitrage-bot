@@ -17,6 +17,7 @@ from protocol_pool_decoder import (
     decode_raydium_cpmm_config_account,
     decode_raydium_cpmm_pool_account,
     validate_raydium_cpmm_bundle,
+    _base58_encode,
 )
 
 
@@ -115,8 +116,8 @@ class ProtocolPoolDecoderTests(unittest.TestCase):
             rpc_account(RAYDIUM_CPMM_PROGRAM_ID, self.make_raydium_pool()), "POOL"
         )
         self.assertEqual(result["pool_address"], "POOL")
-        self.assertEqual(result["vault_0"], "4" * 32)
-        self.assertEqual(result["vault_1"], "5" * 32)
+        self.assertEqual(result["vault_0"], _base58_encode(key(3)))
+        self.assertEqual(result["vault_1"], _base58_encode(key(4)))
         self.assertEqual(result["mint_0_decimals"], 9)
         self.assertEqual(result["mint_1_decimals"], 6)
         self.assertTrue(result["swap_enabled"])
@@ -191,10 +192,10 @@ class ProtocolPoolDecoderTests(unittest.TestCase):
             rpc_account(PUMPSWAP_PROGRAM_ID, self.make_pumpswap_pool()), "PUMP_POOL"
         )
         self.assertEqual(result["pool_address"], "PUMP_POOL")
-        self.assertEqual(result["base_mint"], "N" * 32)
-        self.assertEqual(result["quote_mint"], "P" * 32)
-        self.assertEqual(result["vault_0"], "Q" * 32)
-        self.assertEqual(result["vault_1"], "R" * 32)
+        self.assertEqual(result["base_mint"], _base58_encode(key(13)))
+        self.assertEqual(result["quote_mint"], _base58_encode(key(14)))
+        self.assertEqual(result["vault_0"], _base58_encode(key(16)))
+        self.assertEqual(result["vault_1"], _base58_encode(key(17)))
         self.assertEqual(result["creator_fee_bps"], 125)
         self.assertEqual(result["virtual_quote_reserves_raw"], 123456789)
         self.assertFalse(result["fee_model_supported"])
