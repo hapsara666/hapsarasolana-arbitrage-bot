@@ -20,7 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from new_pool_scanner import DiscoveredPool, parse_pool
+from new_pool_scanner import DiscoveredPool, parse_pool, fetch_new_pools
 
 RAYDIUM_POOL_LIST_URL = "https://api-v3.raydium.io/pools/info/list"
 DEXSCREENER_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/"
@@ -165,7 +165,7 @@ def fetch_raydium_pools(
             base_mint=base_mint, base_symbol=base_symbol,
             quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
             tvl=item.get("tvl"), created_at=item.get("openTime"),
-            price=item.get("price"), now=now,
+            price=None, now=now,
         )
         if pool:
             pools.append(pool)
@@ -212,7 +212,7 @@ def fetch_dexscreener_token_pools(
                 base_mint=base_mint, base_symbol=base_symbol,
                 quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
                 tvl=liquidity.get("usd"), created_at=item.get("pairCreatedAt"),
-                price=item.get("priceUsd"), now=now,
+                price=(item.get("priceUsd") if _token_field(base, "address") == base_mint else None), now=now,
             )
             if pool:
                 found.setdefault(pool.address, pool)
@@ -236,13 +236,10 @@ def fetch_multi_source_pools(
     source_errors: dict[str, str] = {}
 
     try:
-        from new_pool_scanner import fetch_new_pools
         payload = fetch_new_pools(timeout=timeout)
         source_pools["GeckoTerminal"] = [
             pool for resource in payload.get("data", [])
-            if (pool := __import__("new_pool_scanner").parse_pool(
-                resource, payload.get("included", []), now
-            )) is not None
+            if (pool := parse_pool(resource, payload.get("included", []), now)) is not None
         ]
     except Exception as exc:
         source_errors["GeckoTerminal"] = str(exc)
