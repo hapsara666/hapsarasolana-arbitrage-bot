@@ -67,7 +67,7 @@ def _i128(raw: bytes, offset: int, field: str) -> int:
 
 def _base58_encode(raw: bytes) -> str:
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-    zeroes = len(raw) - len(raw.lstrip(b"\\x00"))
+    zeroes = len(raw) - len(raw.lstrip(b"\x00"))
     number = int.from_bytes(raw, "big")
     encoded = ""
     while number:
