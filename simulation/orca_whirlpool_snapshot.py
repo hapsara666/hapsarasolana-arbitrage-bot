@@ -191,6 +191,37 @@ def decode_classic_spl_mint_account(account: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def decode_classic_spl_token_account(account: dict[str, Any]) -> dict[str, Any]:
+    """Decode an initialized 165-byte classic SPL Token account.
+
+    Token-2022 accounts, frozen accounts, malformed COptions and extended
+    account layouts are rejected. This does not validate the vault authority PDA.
+    """
+    if not isinstance(account, dict):
+        raise ValueError("Vault token account must be an object")
+    owner = account.get("owner")
+    if owner == TOKEN_2022_PROGRAM_ID:
+        raise ValueError("Token-2022 vault is unsupported until extensions are validated")
+    if owner != SPL_TOKEN_PROGRAM_ID:
+        raise ValueError("Vault account is not owned by the classic SPL Token program")
+    raw = _decode_account_data(account)
+    _need(raw, 165, "Classic SPL Token account")
+    for offset, label in ((72, "delegate"), (109, "native reserve"), (129, "close authority")):
+        option = _u(raw, offset, "I")
+        if option not in (0, 1):
+            raise ValueError(f"Vault account has invalid {label} COption tag")
+    if raw[108] != 1:
+        raise ValueError("Vault token account is not initialized or is frozen")
+    return {
+        "mint_bytes_b64": _b64(raw[0:32]),
+        "token_owner_bytes_b64": _b64(raw[32:64]),
+        "amount_raw": _u(raw, 64, "Q"),
+        "state": raw[108],
+        "token_program": SPL_TOKEN_PROGRAM_ID,
+        "is_native": _u(raw, 109, "I") == 1,
+    }
+
+
 def _decode_account_data(account: dict[str, Any]) -> bytes:
     data = account.get("data")
     if not isinstance(data, list) or len(data) < 2 or data[1] != "base64":
@@ -208,6 +239,7 @@ def decode_orca_snapshot(
     oracle_address: str | None = None,
     mint_a_address: str | None = None,
     mint_b_address: str | None = None,
+    validate_vaults: bool = True,
 ) -> dict[str, Any]:
     """Decode and cross-link Orca accounts from one coherent RPC snapshot.
 
@@ -251,6 +283,20 @@ def decode_orca_snapshot(
         mint_accounts.append(decode_classic_spl_mint_account(mint_account))
 
     pool = decode_whirlpool_account(_decode_account_data(accounts[0]))
+    vault_a_address = _address_from_key_b64(pool["token_vault_a_bytes_b64"])
+    vault_b_address = _address_from_key_b64(pool["token_vault_b_bytes_b64"])
+    if vault_a_address == vault_b_address or vault_a_address in addresses or vault_b_address in addresses:
+        raise ValueError("Whirlpool vault addresses must be distinct from other snapshot accounts")
+    vault_a = vault_b = None
+    if validate_vaults:
+        raw_vault_a = account_from_snapshot(snapshot, vault_a_address)
+        raw_vault_b = account_from_snapshot(snapshot, vault_b_address)
+        vault_a = decode_classic_spl_token_account(raw_vault_a)
+        vault_b = decode_classic_spl_token_account(raw_vault_b)
+        if vault_a["mint_bytes_b64"] != pool["token_mint_a_bytes_b64"]:
+            raise ValueError("Vault A mint does not match Whirlpool token mint A")
+        if vault_b["mint_bytes_b64"] != pool["token_mint_b_bytes_b64"]:
+            raise ValueError("Vault B mint does not match Whirlpool token mint B")
     if mint_addresses:
         expected_mints = (
             pool["token_mint_a_bytes_b64"],
@@ -302,11 +348,31 @@ def decode_orca_snapshot(
         "oracle": oracle,
         "mint_a": mint_accounts[0] if mint_accounts else None,
         "mint_b": mint_accounts[1] if mint_accounts else None,
+        "vault_a": vault_a,
+        "vault_b": vault_b,
         "quote_eligible": False,
         "quote_block_reason": "Official Orca core quote bridge is not integrated",
         "simulation_only": True,
         "transactions_sent": False,
     }
+
+
+def _address_from_key_b64(value: str) -> str:
+    """Convert a base64-encoded 32-byte public key to a base58 address."""
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except Exception:
+        raise ValueError("Invalid base64 public key in Whirlpool account") from None
+    if len(raw) != 32:
+        raise ValueError("Whirlpool public key must contain exactly 32 bytes")
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    number = int.from_bytes(raw, "big")
+    encoded = ""
+    while number:
+        number, remainder = divmod(number, 58)
+        encoded = alphabet[remainder] + encoded
+    leading_zeroes = len(raw) - len(raw.lstrip(b"\\x00"))
+    return "1" * leading_zeroes + (encoded or ("" if leading_zeroes else "1"))
 
 
 def _key_from_address_bytes(address: str) -> str:
