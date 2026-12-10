@@ -37,7 +37,7 @@ def fake_snapshot():
 
 class OrcaQuoteAdapterTests(unittest.TestCase):
     def test_builds_official_core_input_from_decoded_snapshot(self):
-        result = build_orca_core_quote_input(fake_snapshot(), 12345, True, 50, 1700000000)
+        result = build_orca_core_quote_input(fake_snapshot(), 12345, True, 50, 1700000000, current_slot=124)
         self.assertTrue(result["simulation_only"])
         self.assertEqual(result["quote"]["token_in_raw"], 12345)
         self.assertEqual(result["pool"]["tick_spacing"], 64)
@@ -49,7 +49,7 @@ class OrcaQuoteAdapterTests(unittest.TestCase):
         snapshot = fake_snapshot()
         snapshot["mint_b"] = None
         with self.assertRaisesRegex(ValueError, "classic SPL Token"):
-            build_orca_core_quote_input(snapshot, 1, True, 50, 1)
+            build_orca_core_quote_input(snapshot, 1, True, 50, 1, current_slot=124)
 
     def test_rejects_token_2022_mint(self):
         snapshot = fake_snapshot()
@@ -65,13 +65,33 @@ class OrcaQuoteAdapterTests(unittest.TestCase):
         ]:
             with self.subTest(args=args):
                 with self.assertRaisesRegex(ValueError, message):
-                    build_orca_core_quote_input(fake_snapshot(), *args)
+                    build_orca_core_quote_input(fake_snapshot(), *args, current_slot=124)
 
     def test_rejects_malformed_tick_array(self):
         snapshot = fake_snapshot()
         snapshot["tick_arrays"][0]["ticks"].pop()
         with self.assertRaisesRegex(ValueError, "exactly 88"):
             build_orca_core_quote_input(snapshot, 1, True, 50, 1)
+
+    def test_rejects_snapshot_without_current_slot(self):
+        with self.assertRaises(TypeError):
+            build_orca_core_quote_input(fake_snapshot(), 1, True, 50, 1)
+
+    def test_rejects_stale_or_future_snapshot_slot(self):
+        with self.assertRaisesRegex(ValueError, "stale"):
+            build_orca_core_quote_input(
+                fake_snapshot(), 1, True, 50, 1, current_slot=127, max_slot_age=3
+            )
+        with self.assertRaisesRegex(ValueError, "behind"):
+            build_orca_core_quote_input(
+                fake_snapshot(), 1, True, 50, 1, current_slot=122
+            )
+
+    def test_accepts_snapshot_within_slot_age_limit(self):
+        result = build_orca_core_quote_input(
+            fake_snapshot(), 1, True, 50, 1, current_slot=126, max_slot_age=3
+        )
+        self.assertEqual(result["snapshot_freshness"]["slot_age"], 3)
 
     def test_rejects_adaptive_snapshot_without_oracle(self):
         snapshot = fake_snapshot()
