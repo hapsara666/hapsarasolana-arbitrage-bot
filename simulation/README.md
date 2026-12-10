@@ -242,3 +242,48 @@ Net estimate:
 4. Report both directions in SOL; positive paper results require conservative output to exceed starting capital plus estimated costs.
 
 DEX fees are already reflected in Jupiter's quote output and must not be subtracted twice. Costs are user estimates, not measured transaction fees. Quotes are separate and non-atomic; a positive paper result is not guaranteed profit or permission to trade. No wallet, private key, signer, transaction builder, transaction sender, or withdrawal is used.
+
+
+## Local constant-product quote engine (read-only foundation)
+
+```sh
+cd ~/hapsarasolana-arbitrage-bot/simulation
+python -m unittest discover -s tests -v
+```
+
+The new `local_quote_engine.py` module provides integer-only exact-in quote
+math for a supplied, verified constant-product pool snapshot. Each snapshot
+must include the exact pool address, source DEX ID, two mint addresses, raw
+vault reserves, token decimals, explicitly configured pool fee (basis points),
+and Solana context slot.
+
+The quote engine:
+- Calculates both swap directions from the exact two vault reserves.
+- Applies the configured pool fee to input and rounds output down in raw units.
+- Rejects wrong mint pairs, invalid reserves/decimals/fees, future snapshots,
+  and snapshots older than the configured slot-lag limit.
+- Simulates both round-trip directions across two distinct pool addresses and
+  distinct source DEX IDs, with WSOL as the starting/ending asset.
+- Subtracts a caller-supplied estimated total network cost in raw SOL units.
+- Never fetches wallet data, constructs instructions, signs, submits, or withdraws.
+
+Important limitations:
+- This first implementation supports **constant-product pools only** and is
+  not yet wired to the discovery scanner or live vault-account decoder.
+- The fee must be supplied from verified protocol/pool configuration; do not
+  assume one fee applies to every pool on a DEX.
+- A pool snapshot must come from a protocol-aware decoder that verifies the
+  pool account, vault addresses, mint ownership, token-program ownership, and
+  both vault balances at a coherent slot.
+- It does not yet support Raydium CLMM, Orca Whirlpool, Meteora DLMM, or other
+  concentrated-liquidity/bin-based curves. Those must use dedicated
+  tick/bin-aware math and are explicitly rejected by this engine.
+- The output is a local mathematical estimate from the supplied snapshot,
+  not a simulation of a complete Solana transaction. It does not include
+  compute-budget behavior, account contention, transfer hooks, Token-2022
+  extensions, dynamic fees, or execution-time state changes.
+
+The new unit tests cover fee arithmetic, both mint directions, stale/future
+snapshot rejection, unsupported curve rejection, exact two-pool routing,
+and the read-only/simulation-only flags. The GitHub integration cannot execute
+the test suite; run the command above locally and inspect the actual result.
