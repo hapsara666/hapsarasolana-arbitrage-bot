@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import time
 from typing import Any
 
 from protocol_pool_decoder import (
@@ -20,6 +21,7 @@ from protocol_pool_decoder import (
     _base58_encode,
 )
 from solana_account_snapshot import account_from_snapshot, fetch_account_snapshot
+from local_quote_engine import ConstantProductPoolSnapshot, WSOL_MINT
 
 SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
@@ -137,6 +139,7 @@ def build_raydium_cpmm_snapshot(
     current_slot: int | None = None,
     max_slot_lag: int = 150,
     expected_mints: tuple[str, str] | None = None,
+    current_unix_timestamp: int | None = None,
 ) -> dict[str, Any]:
     """Validate pool/config/vault/mint data supplied by one getMultipleAccounts call."""
     if not isinstance(snapshot, dict):
@@ -193,9 +196,36 @@ def build_raydium_cpmm_snapshot(
         raise ValueError("Raydium CPMM vault authority does not match the canonical authority PDA")
 
     fee_rate = config_state["trade_fee_rate"]
-    scaled_fee = fee_rate * 10_000
     denominator = config_state["trade_fee_denominator"]
+    if denominator != 1_000_000 or fee_rate >= denominator:
+        raise ValueError("Raydium CPMM trade fee rate or denominator is unsupported")
+    scaled_fee = fee_rate * 10_000
     fee_bps = scaled_fee // denominator if scaled_fee % denominator == 0 else None
+
+    # Raydium excludes accrued protocol, fund, and creator fees from its
+    # constant-product invariant reserves.
+    reserves = (
+        int(vault0["raw_amount"])
+        - pool_state["protocol_fees_0_raw"]
+        - pool_state["fund_fees_0_raw"]
+        - pool_state["creator_fees_0_raw"],
+        int(vault1["raw_amount"])
+        - pool_state["protocol_fees_1_raw"]
+        - pool_state["fund_fees_1_raw"]
+        - pool_state["creator_fees_1_raw"],
+    )
+    if min(reserves) <= 0:
+        raise ValueError("Raydium CPMM fee-adjusted reserves must both be positive")
+
+    now = int(time.time()) if current_unix_timestamp is None else current_unix_timestamp
+    if not isinstance(now, int) or isinstance(now, bool) or now < 0:
+        raise ValueError("current_unix_timestamp must be a non-negative integer")
+    classic_token_programs = token_programs == (SPL_TOKEN_PROGRAM_ID, SPL_TOKEN_PROGRAM_ID)
+    quote_block_reason = None
+    if not classic_token_programs:
+        quote_block_reason = "Token-2022 transfer-fee and extension behavior is not modeled"
+    elif now < pool_state["open_time"]:
+        quote_block_reason = "Raydium CPMM pool has not reached its on-chain open_time"
 
     if current_slot is not None:
         if not isinstance(current_slot, int) or isinstance(current_slot, bool) or current_slot < slot:
@@ -219,17 +249,52 @@ def build_raydium_cpmm_snapshot(
             "verified": True,
         },
         "reserves_verified": True,
+        "fee_adjusted_reserves_raw": {
+            "mint_0": str(reserves[0]),
+            "mint_1": str(reserves[1]),
+        },
         "fee_bps_exact": fee_bps,
-        "quote_eligible": False,
-        "quote_block_reason": (
-            "Authority PDA is verified, but this adapter is not yet wired to produce "
-            "a quote-ready ConstantProductPoolSnapshot with fully validated reserve "
-            "and fee accounting; do not pass these reserves to the quote engine."
-        ),
+        "trade_fee_rate_numerator": fee_rate,
+        "trade_fee_rate_denominator": denominator,
+        "snapshot_unix_timestamp": now,
+        "quote_eligible": quote_block_reason is None,
+        "quote_block_reason": quote_block_reason,
         "read_only": True,
         "simulation_only": True,
         "transactions_sent": False,
     }
+
+
+def to_raydium_cpmm_quote_snapshot(
+    verification: dict[str, Any], dex_id: str = "raydium"
+) -> ConstantProductPoolSnapshot:
+    """Convert a fully eligible same-slot Raydium CPMM result to local CPMM math."""
+    if not isinstance(verification, dict) or verification.get("quote_eligible") is not True:
+        reason = verification.get("quote_block_reason") if isinstance(verification, dict) else None
+        raise ValueError(reason or "A quote-eligible Raydium CPMM verification result is required")
+    pool = verification.get("pool_state")
+    reserves = verification.get("fee_adjusted_reserves_raw")
+    mints = verification.get("mints")
+    if not isinstance(pool, dict) or not isinstance(reserves, dict) or not isinstance(mints, list) or len(mints) != 2:
+        raise ValueError("Raydium CPMM verification result is incomplete")
+    mint_0, mint_1 = pool["mint_0"], pool["mint_1"]
+    if WSOL_MINT not in (mint_0, mint_1):
+        raise ValueError("SOL-only local quote snapshots must contain WSOL")
+    return ConstantProductPoolSnapshot(
+        pool_address=verification["pool_address"],
+        dex_id=dex_id,
+        mint_a=mint_0,
+        mint_b=mint_1,
+        reserve_a_raw=int(reserves["mint_0"]),
+        reserve_b_raw=int(reserves["mint_1"]),
+        decimals_a=mints[0]["decimals"],
+        decimals_b=mints[1]["decimals"],
+        fee_bps=0,
+        context_slot=verification["context_slot"],
+        curve_type="constant_product",
+        fee_rate_numerator=verification["trade_fee_rate_numerator"],
+        fee_rate_denominator=verification["trade_fee_rate_denominator"],
+    )
 
 
 def fetch_raydium_cpmm_snapshot(
@@ -239,6 +304,7 @@ def fetch_raydium_cpmm_snapshot(
     commitment: str = "confirmed",
     current_slot: int | None = None,
     max_slot_lag: int = 150,
+    current_unix_timestamp: int | None = None,
 ) -> dict[str, Any]:
     """Discover addresses, then fetch every account together at one final context slot."""
     if not isinstance(pool_address, str) or not pool_address.strip():
@@ -261,7 +327,8 @@ def fetch_raydium_cpmm_snapshot(
     if any(first_pool[field] != final_pool[field] for field in reference_fields):
         raise ValueError("Raydium pool account references changed during snapshot discovery")
     result = build_raydium_cpmm_snapshot(
-        final, pool_address, current_slot, max_slot_lag, expected_mints
+        final, pool_address, current_slot, max_slot_lag, expected_mints,
+        current_unix_timestamp,
     )
     result["discovery_context_slot"] = first.get("context_slot")
     result["final_context_slot"] = final.get("context_slot")
