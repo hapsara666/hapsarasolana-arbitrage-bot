@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from solana_account_snapshot import account_from_snapshot, fetch_account_snapshot
+from solana_account_snapshot import account_from_snapshot, fetch_account_snapshot, fetch_current_slot
 
 
 class _Response:
@@ -29,6 +29,22 @@ class SolanaAccountSnapshotTests(unittest.TestCase):
         sent = json.loads(mocked.call_args.args[0].data)
         self.assertEqual(sent["method"], "getMultipleAccounts")
         self.assertEqual(sent["params"][1]["encoding"], "base64")
+
+    def test_fetches_current_slot_read_only(self):
+        payload = {"result": 456}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)) as mocked:
+            slot = fetch_current_slot("https://rpc.invalid")
+        self.assertEqual(slot, 456)
+        sent = json.loads(mocked.call_args.args[0].data)
+        self.assertEqual(sent["method"], "getSlot")
+        self.assertEqual(sent["params"][0]["commitment"], "confirmed")
+
+    def test_rejects_invalid_current_slot_response(self):
+        for result in (0, -1, True, "456", None):
+            with self.subTest(result=result):
+                with patch("solana_account_snapshot.urlopen", return_value=_Response({"result": result})):
+                    with self.assertRaises(ValueError):
+                        fetch_current_slot("https://rpc.invalid")
 
     def test_rejects_empty_duplicate_or_too_many_addresses(self):
         for addresses in ([], ["same", "same"], [str(i) for i in range(101)]):
