@@ -26,6 +26,8 @@ def fake_snapshot():
             {"start_tick_index": 0, "ticks": [dict(tick) for _ in range(88)]}
         ],
         "oracle": None,
+        "vault_a": {"amount_raw": 100000},
+        "vault_b": {"amount_raw": 200000},
         "mint_a": {"token_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
                    "is_initialized": True, "decimals": 6},
         "mint_b": {"token_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
