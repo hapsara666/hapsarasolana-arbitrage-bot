@@ -8,16 +8,16 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from urllib.parse import urlencode
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-API_URL = (
-    "https://api.geckoterminal.com/api/v2/"
-    "networks/solana/new_pools?include=base_token,quote_token,dex&page=1"
-)
+API_BASE_URL = "https://api.geckoterminal.com/api/v2/networks/solana/new_pools"
+INCLUDE_RESOURCES = "base_token,quote_token,dex"
+MAX_NEW_POOL_PAGES = 5
 API_HEADERS = {
     "Accept": "application/json;version=20230302",
     "User-Agent": "solana-arbitrage-simulation-scanner/1.0",
@@ -196,18 +196,54 @@ def indicative_spreads(pools: list[DiscoveredPool]) -> list[dict[str, Any]]:
     return sorted(signals, key=lambda item: item["indicative_spread_pct"], reverse=True)
 
 
-def fetch_new_pools(timeout: int = 20) -> dict[str, Any]:
-    request = Request(API_URL, headers=API_HEADERS)
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        raise RuntimeError(f"GeckoTerminal HTTP {exc.code}; wait before retrying") from exc
-    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Cannot retrieve valid pool data: {exc}") from exc
-    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-        raise RuntimeError("Unexpected API response: missing data[]")
-    return payload
+def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES) -> dict[str, Any]:
+    """Fetch several pages, deduplicate pool resources, and merge included token/DEX records.
+
+    The public feed is still an indexer, not a complete chain-wide discovery source.
+    Pagination improves coverage but cannot guarantee that every newly-created pool is indexed.
+    """
+    if not isinstance(max_pages, int) or not 1 <= max_pages <= 20:
+        raise ValueError("max_pages must be between 1 and 20")
+    resources_by_id: dict[str, dict[str, Any]] = {}
+    included_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    meta = {}
+    for page in range(1, max_pages + 1):
+        url = API_BASE_URL + "?" + urlencode({
+            "include": INCLUDE_RESOURCES,
+            "page": page,
+        })
+        request = Request(url, headers=API_HEADERS)
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            raise RuntimeError(f"GeckoTerminal HTTP {exc.code} on page {page}; wait before retrying") from exc
+        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Cannot retrieve valid pool data on page {page}: {exc}") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise RuntimeError(f"Unexpected API response on page {page}: missing data[]")
+        page_data = payload["data"]
+        if page == 1:
+            meta = payload.get("meta") or {}
+        if not page_data:
+            break
+        for resource in page_data:
+            if not isinstance(resource, dict):
+                continue
+            attrs = resource.get("attributes") or {}
+            address = str(attrs.get("address") or resource.get("id") or "")
+            if address:
+                resources_by_id[address] = resource
+        for item in payload.get("included") or []:
+            if isinstance(item, dict) and item.get("id") and item.get("type"):
+                included_by_key[(str(item["type"]), str(item["id"]))] = item
+    return {
+        "data": list(resources_by_id.values()),
+        "included": list(included_by_key.values()),
+        "meta": meta,
+        "pages_fetched": page if max_pages else 0,
+        "source": "GeckoTerminal paginated new_pools feed",
+    }
 
 
 def scan_once(min_tvl_usd: float = MIN_TVL_USD, max_age_seconds: float = MAX_AGE_SECONDS) -> None:
