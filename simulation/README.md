@@ -385,3 +385,45 @@ mint, vault authority, token-program, and protocol fee checks remain the
 responsibility of the protocol-specific validation layer; fetching a coherent
 snapshot alone does not make a pool quote-eligible. The GitHub integration
 cannot execute tests, so run the test command locally and share its output.
+
+
+## Raydium CPMM same-slot account verification
+
+`raydium_cpmm_snapshot.py` adds a read-only Raydium CPMM adapter. It first
+reads the pool account to discover its config, vault, and mint addresses. It
+then fetches the pool again together with those dependent accounts in one
+`getMultipleAccounts` response. The final pool state, config, both vaults,
+and both mint accounts therefore share one RPC context slot.
+
+The adapter checks the Raydium program owner, pool discriminator/layout,
+config linkage and fee model, pool mint identities, supported token-program
+IDs, mint-account owners/decimals, vault-account owners/mints, initialized
+vault state, positive raw reserves, and matching vault authorities.
+
+**Important safety limit:** the Raydium vault-authority PDA is not yet derived
+and checked against the authority stored in the vault token accounts. The
+adapter consequently returns `RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY_PENDING`
+with `quote_eligible=False`. It deliberately does not return a
+`ConstantProductPoolSnapshot`; these balances must not be passed into the
+local quote engine yet. This is account-state validation, not a tradable quote.
+
+Example (run from `simulation/` after setting `SOLANA_RPC_URL` privately):
+
+```python
+from raydium_cpmm_snapshot import fetch_raydium_cpmm_snapshot
+
+result = fetch_raydium_cpmm_snapshot(
+    pool_address="RAYDIUM_CPMM_POOL_ADDRESS",
+    expected_mints=("TOKEN_MINT_A", "TOKEN_MINT_B"),
+    commitment="confirmed",
+)
+print(result["status"], result["context_slot"])
+print("Quote eligible:", result["quote_eligible"])
+print("Reserves:", [vault["raw_amount"] for vault in result["vaults"]])
+```
+
+The initial discovery read and final coherent read are separate RPC requests;
+the final read is the only source of accepted pool/config/vault/mint values.
+No transaction is built, signed, or sent. The adapter is not yet wired into
+the automatic candidate scanner; it can be called directly for a known
+Raydium CPMM pool address while the remaining PDA check is implemented.
