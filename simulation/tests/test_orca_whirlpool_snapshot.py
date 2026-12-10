@@ -1,0 +1,126 @@
+import base64
+import struct
+import unittest
+
+from orca_whirlpool_snapshot import (
+    ORCA_WHIRLPOOL_PROGRAM_ID,
+    WHIRLPOOL_DISCRIMINATOR,
+    FIXED_TICK_ARRAY_DISCRIMINATOR,
+    ORACLE_DISCRIMINATOR,
+    decode_whirlpool_account,
+    decode_fixed_tick_array_account,
+    decode_oracle_account,
+    decode_orca_snapshot,
+)
+
+
+def key32(value):
+    return bytes([value]) * 32
+
+
+def make_pool(tick_spacing=64, adaptive=False):
+    b = bytearray(653)
+    b[:8] = WHIRLPOOL_DISCRIMINATOR
+    b[8:40] = key32(9)
+    struct.pack_into("<H", b, 41, tick_spacing)
+    struct.pack_into("<H", b, 43, tick_spacing + 1 if adaptive else tick_spacing)
+    struct.pack_into("<H", b, 45, 300)
+    struct.pack_into("<H", b, 47, 100)
+    struct.pack_into("<Q", b, 49, 1_000_000)
+    struct.pack_into("<Q", b, 65, 1 << 64)
+    struct.pack_into("<i", b, 81, 0)
+    b[101:133] = key32(1)
+    b[133:165] = key32(2)
+    b[181:213] = key32(3)
+    b[213:245] = key32(4)
+    return bytes(b)
+
+
+def make_tick_array(pool_key=key32(7), start=0):
+    b = bytearray(9988)
+    b[:8] = FIXED_TICK_ARRAY_DISCRIMINATOR
+    struct.pack_into("<i", b, 8, start)
+    b[12 + 88 * 113:12 + 88 * 113 + 32] = pool_key
+    return bytes(b)
+
+
+def make_oracle(pool_key=key32(7)):
+    b = bytearray(254)
+    b[:8] = ORACLE_DISCRIMINATOR
+    b[8:40] = pool_key
+    return bytes(b)
+
+
+def account(data):
+    return {"owner": ORCA_WHIRLPOOL_PROGRAM_ID,
+            "data": [base64.b64encode(data).decode(), "base64"]}
+
+
+def addr(raw):
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    n = int.from_bytes(raw, "big")
+    chars = ""
+    while n:
+        n, rem = divmod(n, 58)
+        chars = alphabet[rem] + chars
+    return "1" * (len(raw) - len(raw.lstrip(b"\\x00"))) + (chars or "1")
+
+
+class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
+    def test_decodes_whirlpool_layout_and_adaptive_flag(self):
+        decoded = decode_whirlpool_account(make_pool(adaptive=True))
+        self.assertEqual(decoded["tick_spacing"], 64)
+        self.assertEqual(decoded["fee_rate"], 300)
+        self.assertTrue(decoded["adaptive_fee_enabled"])
+        self.assertFalse(decoded["quote_eligible"])
+
+    def test_rejects_wrong_pool_discriminator(self):
+        with self.assertRaisesRegex(ValueError, "discriminator"):
+            decode_whirlpool_account(b"\\x00" * 653)
+
+    def test_decodes_fixed_tick_array_and_pool_link(self):
+        decoded = decode_fixed_tick_array_account(make_tick_array())
+        self.assertEqual(decoded["start_tick_index"], 0)
+        self.assertEqual(len(decoded["ticks"]), 88)
+
+    def test_rejects_wrong_tick_array_discriminator(self):
+        with self.assertRaisesRegex(ValueError, "discriminator"):
+            decode_fixed_tick_array_account(b"\\x00" * 9988)
+
+    def test_decodes_oracle_identity(self):
+        decoded = decode_oracle_account(make_oracle())
+        self.assertEqual(decoded["trade_enable_timestamp"], 0)
+
+    def test_snapshot_requires_current_tick_array_and_same_pool(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool())},
+            {"address": tick, "exists": True, "account": account(make_tick_array())},
+        ]}
+        with self.assertRaisesRegex(ValueError, "different Whirlpool pool"):
+            decode_orca_snapshot(snap, pool, [tick])
+
+    def test_adaptive_pool_requires_oracle(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(make_pool(adaptive=True))},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+        ]}
+        with self.assertRaisesRegex(ValueError, "requires its Oracle"):
+            decode_orca_snapshot(snap, pool, [tick])
+
+    def test_rejects_wrong_program_owner(self):
+        pool = addr(key32(7))
+        tick = addr(key32(8))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": {**account(make_pool()), "owner": "Wrong"}},
+            {"address": tick, "exists": True, "account": account(make_tick_array(key32(7)))},
+        ]}
+        with self.assertRaisesRegex(ValueError, "owner program"):
+            decode_orca_snapshot(snap, pool, [tick])
+
+
+if __name__ == "__main__":
+    unittest.main()
