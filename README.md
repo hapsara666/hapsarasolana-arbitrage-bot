@@ -11,7 +11,7 @@ This branch is being prepared as a **read-only scanner and simulator**. It does 
 
 ## New-pool scanner
 
-`simulation/new_pool_scanner.py` uses GeckoTerminal's public Solana new-pools feed. Current filters:
+`simulation/new_pool_scanner.py` uses GeckoTerminal's public Solana new-pools feed (up to five pages per refresh, deduplicated by pool address). Current filters:
 - Minimum indexed reserve/TVL: **$200**
 - Pool age: **0–15 minutes**
 - DEX name filters: Raydium, Orca, Meteora, Pump.fun, PumpSwap, Phoenix, OpenBook and Lifinity.
@@ -68,7 +68,7 @@ Run tests locally in your UserLAnd environment and share the output before treat
 
 ## End-to-end read-only candidate analysis
 
-The WebSocket watcher can optionally fetch each keyword-flagged transaction using Solana RPC, extract generic account keys/token mints/program IDs, and match an account address against GeckoTerminal's currently indexed new-pools page. It then applies the configured $200 / 15-minute filters to the matched indexer record.
+The WebSocket watcher can optionally fetch each keyword-flagged transaction using Solana RPC, extract generic account keys/token mints/program IDs, and match an account address against GeckoTerminal's paginated currently indexed new-pools feed. It then applies the configured $200 / 15-minute indexer filters, followed by a stricter on-chain vault/mint and transaction blockTime check when the DEX decoder provides supported vault metadata.
 
 Set BOTH endpoints in the shell (use the same provider key privately):
 ```bash
@@ -107,3 +107,14 @@ Meteora DLMM `initialize_lb_pair`, `initialize_lb_pair2`, and both customizable 
 
 
 Phoenix Legacy `InitializeMarket` and OpenBook v2 `createMarket` market-initialization instructions are now recognized by the read-only transaction decoder. They are orderbook markets, not conventional AMM pools; the indexer new-pools feed may not list them. This is instruction-level recognition only and does not verify market state, orderbook depth, or liquidity. See `simulation/README.md`.
+
+
+## Strict candidate status rules
+
+- `DECODED_NOT_MATCHED`: no exact pool-address match. Never infer a pool from token mints alone.
+- `INDEXER_MATCH_FILTER_FAIL`: exact pool address matched, but indexer TVL/age filters failed.
+- `ONCHAIN_UNVERIFIED`: indexer filters passed, but vault/mint verification, indexed USD price, or transaction blockTime is missing.
+- `ONCHAIN_FILTER_FAIL`: verified vault/mint data and transaction blockTime failed the on-chain estimated TVL/age filters.
+- `ONCHAIN_FILTER_PASS`: exact match, verified vaults and mints, available indexed prices, and transaction blockTime all passed.
+
+Only `ONCHAIN_FILTER_PASS` passes this verification stage. It is not a profitable arbitrage signal. The USD estimate still multiplies on-chain balances by external indexed prices; it is not a native oracle valuation.
