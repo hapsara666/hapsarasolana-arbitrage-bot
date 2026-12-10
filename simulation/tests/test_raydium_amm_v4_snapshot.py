@@ -13,6 +13,7 @@ from raydium_amm_v4_snapshot import (
     build_raydium_amm_v4_snapshot,
     derive_raydium_amm_v4_authority_pda,
     fetch_raydium_amm_v4_snapshot,
+    quote_raydium_amm_v4_exact_in,
 )
 
 WSOL = "So11111111111111111111111111111111111111112"
@@ -138,7 +139,7 @@ class RaydiumAmmV4SnapshotTests(unittest.TestCase):
         self.assertEqual(state["coin_need_take_pnl_raw"], 100)
         self.assertTrue(state["swap_enabled_by_status"])
 
-    def test_builds_verified_pnl_adjusted_reserves_but_keeps_quotes_disabled(self):
+    def test_builds_verified_pnl_adjusted_reserves_and_enables_exact_quotes(self):
         result = build_raydium_amm_v4_snapshot(
             self.snapshot(list(self.accounts)), self.pool_address,
             current_slot=501, expected_mints=(self.base_mint, self.quote_mint),
@@ -148,9 +149,30 @@ class RaydiumAmmV4SnapshotTests(unittest.TestCase):
         self.assertEqual(result["pnl_adjusted_reserves_raw"]["base"], "4900")
         self.assertEqual(result["pnl_adjusted_reserves_raw"]["quote"], "8800")
         self.assertTrue(result["reserves_verified"])
-        self.assertFalse(result["quote_eligible"])
-        self.assertIn("not yet enabled", result["quote_block_reason"])
+        self.assertTrue(result["quote_eligible"])
+        self.assertIsNone(result["quote_block_reason"])
         self.assertFalse(result["transactions_sent"])
+
+        base_to_quote = quote_raydium_amm_v4_exact_in(
+            result, self.base_mint, self.quote_mint, 1000, current_slot=501,
+        )
+        self.assertEqual(base_to_quote["pool_fee_raw"], 3)
+        self.assertEqual(base_to_quote["input_after_fee_raw"], 997)
+        self.assertEqual(
+            base_to_quote["output_amount_raw"],
+            (8800 * 997) // (4900 + 997),
+        )
+        self.assertEqual(base_to_quote["quote_method"], "raydium_amm_v4_swap_base_in_integer_math")
+        self.assertEqual(base_to_quote["reserve_basis"], "vault_balance_minus_need_take_pnl")
+        self.assertFalse(base_to_quote["transactions_sent"])
+
+        quote_to_base = quote_raydium_amm_v4_exact_in(
+            result, self.quote_mint, self.base_mint, 1000, current_slot=501,
+        )
+        self.assertEqual(
+            quote_to_base["output_amount_raw"],
+            (4900 * 997) // (8800 + 997),
+        )
 
     def test_rejects_wrong_pool_owner(self):
         self.accounts[self.pool_address] = rpc_account("WRONG_PROGRAM", make_pool(self.bump))
@@ -205,6 +227,10 @@ class RaydiumAmmV4SnapshotTests(unittest.TestCase):
         )
         self.assertIn("waiting", result["quote_block_reason"])
         self.assertFalse(result["quote_eligible"])
+        with self.assertRaisesRegex(ValueError, "waiting"):
+            quote_raydium_amm_v4_exact_in(
+                result, self.base_mint, self.quote_mint, 1000, current_slot=501,
+            )
 
     def test_rejects_stale_snapshot(self):
         with self.assertRaisesRegex(ValueError, "stale"):
