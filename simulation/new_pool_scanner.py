@@ -198,10 +198,11 @@ def fetch_new_pools(timeout: int = 20) -> dict[str, Any]:
     return payload
 
 
-def scan_once() -> None:
+def scan_once(min_tvl_usd: float = MIN_TVL_USD, max_age_seconds: float = MAX_AGE_SECONDS) -> None:
     payload = fetch_new_pools()
-    pools = eligible_pools(payload.get("data", []), payload.get("included", []))
-    print(f"Eligible new pools (TVL >= ${MIN_TVL_USD:,.0f}, age 0-15m): {len(pools)}")
+    pools = eligible_pools(payload.get("data", []), payload.get("included", []),
+                           min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds)
+    print(f"Eligible new pools (TVL >= ${min_tvl_usd:,.0f}, age 0-{max_age_seconds / 60:g}m): {len(pools)}")
     for pool in pools:
         print(
             f"- {pool.dex}: {pool.pair} | TVL ${pool.tvl_usd:,.2f} | "
@@ -226,16 +227,20 @@ def main() -> None:
     parser.add_argument("--once", action="store_true", help="scan once and exit")
     parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL_SECONDS,
                         help="seconds between scans (minimum 60)")
+    parser.add_argument("--min-tvl", type=float, default=MIN_TVL_USD, help="minimum indexed TVL in USD")
+    parser.add_argument("--max-age-minutes", type=float, default=15, help="maximum pool age in minutes")
     args = parser.parse_args()
+    if args.min_tvl < 0 or args.max_age_minutes <= 0:
+        parser.error("--min-tvl must be nonnegative and --max-age-minutes must be positive")
     if args.interval < 60:
         parser.error("--interval must be at least 60 seconds for public API rate limits")
     if args.once:
-        scan_once()
+        scan_once(args.min_tvl, args.max_age_minutes * 60)
         return
     print(f"Read-only scanner started; polling every {args.interval}s. Press Ctrl+C to stop.")
     while True:
         try:
-            scan_once()
+            scan_once(args.min_tvl, args.max_age_minutes * 60)
         except RuntimeError as exc:
             print(f"SCAN ERROR: {exc}")
         time.sleep(args.interval)
