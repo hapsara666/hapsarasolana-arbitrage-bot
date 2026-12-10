@@ -138,6 +138,7 @@ def fetch_raydium_pools(
     *, quote_mint: str = DEFAULT_QUOTE_MINT, timeout: int = DEFAULT_TIMEOUT_SECONDS,
     now: datetime | None = None, page_size: int = 100,
     seed_mints: list[str] | None = None, request_interval: float = 0.2,
+    diagnostics: dict[str, Any] | None = None,
 ) -> list[DiscoveredPool]:
     """Fetch the first liquidity-sorted Raydium API v3 pool page.
 
@@ -151,6 +152,20 @@ def fetch_raydium_pools(
         "pageSize": min(max(int(page_size), 1), 1000), "page": 1,
     }
     seeds = list(dict.fromkeys(m for m in (seed_mints or []) if m and m != quote_mint))
+    stats = diagnostics if diagnostics is not None else {}
+    stats.update({
+        "query_mode": "seed_mint_pairs" if seeds else "liquidity_sorted_pool_list",
+        "seed_mint_count": len(seeds),
+        "queries_made": 0,
+        "records_seen": 0,
+        "quote_pair_matched": 0,
+        "quote_pair_mismatch": 0,
+        "missing_pool_address": 0,
+        "missing_tvl": 0,
+        "missing_open_time": 0,
+        "accepted": 0,
+        "rejected_other": 0,
+    })
     urls = []
     if seeds:
         for mint in seeds:
@@ -165,7 +180,10 @@ def fetch_raydium_pools(
         if url_index and request_interval:
             time.sleep(request_interval)
         payload = _get_json(url, timeout)
-        for item in _extract_raydium_records(payload):
+        stats["queries_made"] += 1
+        records = _extract_raydium_records(payload)
+        for item in records:
+            stats["records_seen"] += 1
             mint_a, mint_b = item.get("mintA"), item.get("mintB")
             oriented = _orient_pair(
                 _token_field(mint_a, "address"), _token_field(mint_a, "symbol"),
@@ -173,12 +191,27 @@ def fetch_raydium_pools(
                 quote_mint,
             )
             if not oriented:
+                stats["quote_pair_mismatch"] += 1
                 continue
+            stats["quote_pair_matched"] += 1
             base_mint, base_symbol, actual_quote_mint, quote_symbol = oriented
+            address = str(item.get("id") or item.get("poolId") or "")
+            if not address:
+                stats["missing_pool_address"] += 1
+                continue
+            try:
+                if item.get("tvl") is None or float(item.get("tvl")) < 0:
+                    stats["missing_tvl"] += 1
+                    continue
+            except (TypeError, ValueError):
+                stats["missing_tvl"] += 1
+                continue
+            if _timestamp_seconds(item.get("openTime")) is None:
+                stats["missing_open_time"] += 1
+                continue
             pool = _as_pool(
                 dex="Raydium", dex_id="raydium",
-                address=str(item.get("id") or item.get("poolId") or ""),
-                pair=f"{base_symbol}/{quote_symbol}",
+                address=address, pair=f"{base_symbol}/{quote_symbol}",
                 base_mint=base_mint, base_symbol=base_symbol,
                 quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
                 tvl=item.get("tvl"), created_at=item.get("openTime"),
@@ -186,6 +219,9 @@ def fetch_raydium_pools(
             )
             if pool:
                 pools.append(pool)
+                stats["accepted"] += 1
+            else:
+                stats["rejected_other"] += 1
     return list({pool.address: pool for pool in pools}.values())
 
 
@@ -193,7 +229,7 @@ def fetch_dexscreener_token_pools(
     token_mints: list[str], *, quote_mint: str = DEFAULT_QUOTE_MINT,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     request_interval: float = DEFAULT_DEXSCREENER_REQUEST_INTERVAL,
-    now: datetime | None = None,
+    now: datetime | None = None, diagnostics: dict[str, Any] | None = None,
 ) -> list[DiscoveredPool]:
     """Expand known token mints to their indexed Solana pairs on all DEXes."""
     if request_interval < 0:
@@ -202,14 +238,25 @@ def fetch_dexscreener_token_pools(
         mint.strip() for mint in token_mints if isinstance(mint, str) and mint.strip()
         and mint.strip() != quote_mint
     ))
+    stats = diagnostics if diagnostics is not None else {}
+    stats.update({
+        "seed_mint_count": len(unique_mints), "queries_made": 0,
+        "records_seen": 0, "solana_records": 0,
+        "quote_pair_matched": 0, "quote_pair_mismatch": 0,
+        "missing_pair_address": 0, "missing_liquidity": 0,
+        "missing_created_at": 0, "accepted": 0,
+    })
     found: dict[str, DiscoveredPool] = {}
     for index, mint in enumerate(unique_mints):
         payload = _get_json(DEXSCREENER_TOKEN_PAIRS_URL + mint, timeout)
+        stats["queries_made"] += 1
         if not isinstance(payload, list):
             raise RuntimeError("Unexpected DEX Screener token-pairs response shape")
         for item in payload:
+            stats["records_seen"] += 1
             if not isinstance(item, dict) or str(item.get("chainId") or "").casefold() != "solana":
                 continue
+            stats["solana_records"] += 1
             base = item.get("baseToken") or {}
             quote = item.get("quoteToken") or {}
             oriented = _orient_pair(
@@ -218,13 +265,25 @@ def fetch_dexscreener_token_pools(
                 quote_mint,
             )
             if not oriented:
+                stats["quote_pair_mismatch"] += 1
                 continue
+            stats["quote_pair_matched"] += 1
             base_mint, base_symbol, actual_quote_mint, quote_symbol = oriented
+            pair_address = str(item.get("pairAddress") or "")
+            if not pair_address:
+                stats["missing_pair_address"] += 1
+                continue
             liquidity = item.get("liquidity") or {}
+            if liquidity.get("usd") is None:
+                stats["missing_liquidity"] += 1
+                continue
+            if _timestamp_seconds(item.get("pairCreatedAt")) is None:
+                stats["missing_created_at"] += 1
+                continue
             pool = _as_pool(
                 dex=str(item.get("dexId") or "unknown"),
                 dex_id=str(item.get("dexId") or "unknown"),
-                address=str(item.get("pairAddress") or ""),
+                address=pair_address,
                 pair=f"{base_symbol}/{quote_symbol}",
                 base_mint=base_mint, base_symbol=base_symbol,
                 quote_mint=actual_quote_mint, quote_symbol=quote_symbol,
@@ -233,6 +292,7 @@ def fetch_dexscreener_token_pools(
             )
             if pool:
                 found.setdefault(pool.address, pool)
+                stats["accepted"] += 1
         if index + 1 < len(unique_mints) and request_interval:
             time.sleep(request_interval)
     return list(found.values())
@@ -251,40 +311,56 @@ def fetch_multi_source_pools(
     """
     source_pools: dict[str, list[DiscoveredPool]] = {}
     source_errors: dict[str, str] = {}
+    source_diagnostics: dict[str, Any] = {}
 
     try:
         payload = fetch_new_pools(timeout=timeout)
-        source_pools["GeckoTerminal"] = [
-            pool for resource in payload.get("data", [])
-            if (pool := parse_pool(resource, payload.get("included", []), now)) is not None
-        ]
+        gecko_stats = {"records_seen": len(payload.get("data", [])), "parsed": 0}
+        gecko_pools = []
+        for resource in payload.get("data", []):
+            pool = parse_pool(resource, payload.get("included", []), now)
+            if pool is not None:
+                gecko_pools.append(pool)
+        gecko_stats["parsed"] = len(gecko_pools)
+        gecko_stats["parse_rejected"] = gecko_stats["records_seen"] - gecko_stats["parsed"]
+        source_diagnostics["GeckoTerminal"] = gecko_stats
+        source_pools["GeckoTerminal"] = gecko_pools
     except Exception as exc:
         source_errors["GeckoTerminal"] = str(exc)
+        source_diagnostics["GeckoTerminal"] = {"error": str(exc)}
 
     seeds = list(seed_mints or [])
     for pool in source_pools.get("GeckoTerminal", []):
         seeds.append(pool.base_mint)
     # Bound secondary API calls per scan to keep public endpoints rate-friendly.
     seeds = list(dict.fromkeys(mint for mint in seeds if mint and mint != quote_mint))[:MAX_TOKEN_MINTS_PER_SOURCE]
+    raydium_stats: dict[str, Any] = {}
     try:
         source_pools["Raydium API"] = fetch_raydium_pools(
             quote_mint=quote_mint, timeout=timeout, now=now,
             page_size=raydium_page_size, seed_mints=seeds,
+            diagnostics=raydium_stats,
         )
     except Exception as exc:
         source_errors["Raydium API"] = str(exc)
+        raydium_stats["error"] = str(exc)
+    source_diagnostics["Raydium API"] = raydium_stats
 
     for pool_list in source_pools.values():
         for pool in pool_list:
             seeds.append(pool.base_mint)
     seeds = list(dict.fromkeys(mint for mint in seeds if mint and mint != quote_mint))[:MAX_TOKEN_MINTS_PER_SOURCE]
+    dexscreener_stats: dict[str, Any] = {}
     try:
         source_pools["DEX Screener"] = fetch_dexscreener_token_pools(
             seeds, quote_mint=quote_mint, timeout=timeout,
             request_interval=dexscreener_interval, now=now,
+            diagnostics=dexscreener_stats,
         )
     except Exception as exc:
         source_errors["DEX Screener"] = str(exc)
+        dexscreener_stats["error"] = str(exc)
+    source_diagnostics["DEX Screener"] = dexscreener_stats
 
     deduped: dict[str, DiscoveredPool] = {}
     provenance: dict[str, list[str]] = {}
@@ -296,15 +372,40 @@ def fetch_multi_source_pools(
                 deduped[pool.address] = pool
             provenance.setdefault(pool.address, []).append(source)
 
-    eligible = [
-        pool for pool in deduped.values()
-        if pool.tvl_usd >= min_tvl_usd and 0 <= pool.age_seconds <= max_age_seconds
-    ]
+    filter_stats = {
+        "deduplicated_pools": len(deduped), "below_min_tvl": 0,
+        "too_old": 0, "future_or_negative_age": 0, "eligible": 0,
+    }
+    eligible = []
+    for pool in deduped.values():
+        if pool.tvl_usd < min_tvl_usd:
+            filter_stats["below_min_tvl"] += 1
+        elif pool.age_seconds < 0:
+            filter_stats["future_or_negative_age"] += 1
+        elif pool.age_seconds > max_age_seconds:
+            filter_stats["too_old"] += 1
+        else:
+            eligible.append(pool)
+            filter_stats["eligible"] += 1
     eligible.sort(key=lambda pool: pool.age_seconds)
+
+    def count_values(items, attr):
+        counts: dict[str, int] = {}
+        for item in items:
+            key = str(getattr(item, attr, "") or "unknown")
+            counts[key] = counts.get(key, 0) + 1
+        return dict(sorted(counts.items(), key=lambda pair: (-pair[1], pair[0].casefold())))
+
+    for source, items in source_pools.items():
+        stats = source_diagnostics.setdefault(source, {})
+        stats["dex_id_counts"] = count_values(items, "dex_id")
+        stats["quote_mint_counts"] = count_values(items, "quote_mint")
     return {
         "pools": eligible,
         "source_counts": source_counts,
         "source_errors": source_errors,
+        "source_diagnostics": source_diagnostics,
+        "filter_diagnostics": filter_stats,
         "unique_pool_count": len(deduped),
         "eligible_pool_count": len(eligible),
         "source_provenance": provenance,
