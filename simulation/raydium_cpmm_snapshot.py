@@ -226,6 +226,8 @@ def build_raydium_cpmm_snapshot(
         quote_block_reason = "Token-2022 transfer-fee and extension behavior is not modeled"
     elif now < pool_state["open_time"]:
         quote_block_reason = "Raydium CPMM pool has not reached its on-chain open_time"
+    elif current_slot is None:
+        quote_block_reason = "current_slot is required to validate snapshot freshness"
 
     if current_slot is not None:
         if not isinstance(current_slot, int) or isinstance(current_slot, bool) or current_slot < slot:
