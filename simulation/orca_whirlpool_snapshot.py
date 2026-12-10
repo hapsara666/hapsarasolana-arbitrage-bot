@@ -39,8 +39,16 @@ def _key(data: bytes, offset: int) -> str:
     return base64.b64encode(data[offset:offset + 32]).decode("ascii")
 
 
-def _pubkey_bytes(data: bytes, offset: int) -> bytes:
-    return data[offset:offset + 32]
+def _u128(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset:offset + 16], "little", signed=False)
+
+
+def _i128(data: bytes, offset: int) -> int:
+    return int.from_bytes(data[offset:offset + 16], "little", signed=True)
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
 
 
 def decode_whirlpool_account(data: bytes) -> dict[str, Any]:
@@ -57,8 +65,8 @@ def decode_whirlpool_account(data: bytes) -> dict[str, Any]:
             "mint_bytes_b64": _key(data, offset),
             "vault_bytes_b64": _key(data, offset + 32),
             "extension_bytes_b64": _key(data, offset + 64),
-            "emissions_per_second_x64": _u(data, offset + 96, "Q"),
-            "growth_global_x64": _u(data, offset + 112, "Q"),
+            "emissions_per_second_x64": _u128(data, offset + 96),
+            "growth_global_x64": _u128(data, offset + 112),
         })
         offset += 128
     fee_tier_seed = data[43:45]
@@ -70,17 +78,17 @@ def decode_whirlpool_account(data: bytes) -> dict[str, Any]:
         "fee_tier_index_seed": fee_tier_index,
         "fee_rate": _u(data, 45, "H"),
         "protocol_fee_rate": _u(data, 47, "H"),
-        "liquidity": _u(data, 49, "Q"),
-        "sqrt_price": _u(data, 65, "Q"),
+        "liquidity": _u128(data, 49),
+        "sqrt_price": _u128(data, 65),
         "tick_current_index": _u(data, 81, "i"),
         "protocol_fee_owed_a": _u(data, 85, "Q"),
         "protocol_fee_owed_b": _u(data, 93, "Q"),
         "token_mint_a_bytes_b64": _key(data, 101),
         "token_vault_a_bytes_b64": _key(data, 133),
-        "fee_growth_global_a": _u(data, 165, "Q"),
+        "fee_growth_global_a": _u128(data, 165),
         "token_mint_b_bytes_b64": _key(data, 181),
         "token_vault_b_bytes_b64": _key(data, 213),
-        "fee_growth_global_b": _u(data, 245, "Q"),
+        "fee_growth_global_b": _u128(data, 245),
         "reward_last_updated_timestamp": _u(data, 261, "Q"),
         "reward_infos": rewards,
         "adaptive_fee_enabled": fee_tier_index != tick_spacing,
@@ -103,8 +111,8 @@ def decode_fixed_tick_array_account(data: bytes) -> dict[str, Any]:
         ticks.append({
             "index": index,
             "initialized": initialized,
-            "liquidity_net": _u(data, offset + 1, "q"),
-            "liquidity_gross": _u(data, offset + 17, "Q"),
+            "liquidity_net": _i128(data, offset + 1),
+            "liquidity_gross": _u128(data, offset + 17),
         })
         offset += TICK_SIZE
     return {
@@ -122,8 +130,8 @@ def decode_oracle_account(data: bytes) -> dict[str, Any]:
     return {
         "whirlpool_bytes_b64": _key(data, 8),
         "trade_enable_timestamp": _u(data, 40, "Q"),
-        "adaptive_fee_constants_bytes_b64": _key(data, 48)[:44],
-        "adaptive_fee_variables_bytes_b64": _key(data, 48 + 44)[:44],
+        "adaptive_fee_constants_bytes_b64": _b64(data[48:82]),
+        "adaptive_fee_variables_bytes_b64": _b64(data[82:126]),
     }
 
 
