@@ -271,7 +271,8 @@ Important limitations:
 - This first implementation supports **constant-product pools only** and is
   not yet wired to the discovery scanner or live vault-account decoder.
 - The fee must be supplied from verified protocol/pool configuration; do not
-  assume one fee applies to every pool on a DEX.
+  assume one fee applies to every pool on a DEX. Exact numerator/denominator
+  fees are supported for Raydium CPMM.
 - A pool snapshot must come from a protocol-aware decoder that verifies the
   pool account, vault addresses, mint ownership, token-program ownership, and
   both vault balances at a coherent slot.
@@ -406,12 +407,19 @@ ID, then requires both vault token accounts to store that exact authority.
 A mismatched authority is rejected. The canonical derivation is tested against
 the published Raydium CPMM authority address.
 
-**Remaining safety limit:** PDA validation does not by itself make the pool
-quote-ready. The adapter still does not create a
-`ConstantProductPoolSnapshot` or integrate all reserve/fee accounting with
-`local_quote_engine.py`; it therefore keeps `quote_eligible=False`. Do not
-pass these balances to the local quote engine yet. This is account-state
-validation, not a tradable quote.
+The adapter subtracts the on-chain accrued protocol, fund, and creator fee
+counters from each raw vault balance before deriving the invariant reserves.
+It preserves Raydium's exact trade-fee numerator and 1,000,000 denominator;
+the local quote engine uses ceiling division for the fee, matching the
+protocol's conservative fee rounding. The helper
+`to_raydium_cpmm_quote_snapshot()` converts an eligible result into a
+`ConstantProductPoolSnapshot` for local exact-in simulation.
+
+**Safety limits:** quote conversion is blocked for Token-2022 pools because
+transfer-fee and extension behavior is not modeled. Pools whose `open_time`
+has not arrived are also blocked. Creator-fee-enabled pools remain unsupported.
+The adapter does not build or send transactions, and the local quote is not a
+complete transaction simulation or a guarantee of executable output.
 
 Example (run from `simulation/` after setting `SOLANA_RPC_URL` privately):
 
