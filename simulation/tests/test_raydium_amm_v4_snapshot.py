@@ -111,7 +111,7 @@ class RaydiumAmmV4SnapshotTests(unittest.TestCase):
             self.quote_mint: make_mint(6),
         }
 
-    def snapshot(self, addresses):
+    def snapshot(self, addresses, *args, **kwargs):
         return {
             "context_slot": 500,
             "commitment": "confirmed",
