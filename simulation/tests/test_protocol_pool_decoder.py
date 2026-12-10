@@ -231,10 +231,6 @@ class ProtocolPoolDecoderTests(unittest.TestCase):
             decode_pumpswap_pool_account(rpc_account(PUMPSWAP_PROGRAM_ID, bytearray(64)))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 from protocol_pool_decoder import (
     RAYDIUM_AMM_V4_PROGRAM_ID,
     RAYDIUM_AMM_V4_POOL_SIZE,
@@ -306,3 +302,6 @@ class RaydiumAmmV4DecoderTests(unittest.TestCase):
             decode_raydium_amm_v4_pool_account(
                 rpc_account(RAYDIUM_AMM_V4_PROGRAM_ID, bytearray(751))
             )
+
+if __name__ == "__main__":
+    unittest.main()
