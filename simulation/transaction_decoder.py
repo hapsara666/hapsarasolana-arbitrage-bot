@@ -229,7 +229,8 @@ def _decode_orca_whirlpool_pool_creations(
         accounts = _instruction_accounts(instruction, account_keys)
         count_valid = len(accounts) >= layout["min_accounts"]
         def account_at(index):
-            return accounts[index] if len(accounts) > index else None
+            # Never expose positional account fields from an invalid short layout.
+            return accounts[index] if count_valid and len(accounts) > index else None
         candidates.append({
             "venue": "Orca Whirlpools",
             "instruction": layout["instruction"],
