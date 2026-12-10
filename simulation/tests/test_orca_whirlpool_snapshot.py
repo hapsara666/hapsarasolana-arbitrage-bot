@@ -90,7 +90,7 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
 
     def test_rejects_wrong_tick_array_discriminator(self):
         with self.assertRaisesRegex(ValueError, "discriminator"):
-            decode_fixed_tick_array_account(b"\\x00" * 9988)
+            decode_fixed_tick_array_account(b"\x00" * 9988)
 
     def test_decodes_oracle_identity(self):
         decoded = decode_oracle_account(make_oracle())
