@@ -22,9 +22,9 @@ API_HEADERS = {
     "Accept": "application/json;version=20230302",
     "User-Agent": "solana-arbitrage-simulation-scanner/1.0",
 }
-SUPPORTED_DEXES = ("raydium", "orca", "meteora")
+SUPPORTED_DEXES = ("raydium", "orca", "meteora", "pump.fun", "pumpswap", "phoenix", "openbook", "lifinity")
 MIN_TVL_USD = 200.0
-MAX_AGE_SECONDS = 5 * 60
+MAX_AGE_SECONDS = 15 * 60
 DEFAULT_INTERVAL_SECONDS = 65  # Public API data is cached and rate-limited.
 
 
@@ -201,7 +201,7 @@ def fetch_new_pools(timeout: int = 20) -> dict[str, Any]:
 def scan_once() -> None:
     payload = fetch_new_pools()
     pools = eligible_pools(payload.get("data", []), payload.get("included", []))
-    print(f"Eligible new pools (TVL >= ${MIN_TVL_USD:,.0f}, age 0-5m): {len(pools)}")
+    print(f"Eligible new pools (TVL >= ${MIN_TVL_USD:,.0f}, age 0-15m): {len(pools)}")
     for pool in pools:
         print(
             f"- {pool.dex}: {pool.pair} | TVL ${pool.tvl_usd:,.2f} | "
