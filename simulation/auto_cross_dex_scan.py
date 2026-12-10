@@ -83,7 +83,12 @@ def fetch_mint_decimals(mints, rpc_url: str | None = None, timeout: int = 15) ->
 
 
 def build_candidate_pairs(pools, quote_mint: str, dex_map: dict[str, str]):
-    """Group eligible pools by identical base/quote mints and distinct mapped DEXs."""
+    """Build pairs by source DEX identity; Jupiter labels must also differ.
+
+    Multiple source DEX IDs can share one Jupiter label. Such pools are not
+    treated as separate quote venues because Jupiter's quote filter cannot
+    distinguish their underlying pool addresses.
+    """
     groups = defaultdict(dict)
     unmapped = set()
     for pool in pools:
@@ -95,18 +100,23 @@ def build_candidate_pairs(pools, quote_mint: str, dex_map: dict[str, str]):
         if not label:
             unmapped.add(f"{dex_id} ({dex_name})" if dex_name else dex_id or "unknown")
             continue
+        venue_id = (dex_id or dex_name or "unknown").casefold()
         key = (pool.base_mint, pool.quote_mint)
-        groups[key].setdefault(label.casefold(), (label, pool))
+        groups[key].setdefault(venue_id, (dex_id or dex_name or "unknown", label, pool))
 
     candidates = []
     for (base_mint, pair_quote_mint), venues in groups.items():
-        ordered = sorted(venues.values(), key=lambda item: item[0].casefold())
-        for (label_a, pool_a), (label_b, pool_b) in itertools.combinations(ordered, 2):
+        ordered = sorted(venues.values(), key=lambda item: (item[1].casefold(), item[0].casefold()))
+        for (id_a, label_a, pool_a), (id_b, label_b, pool_b) in itertools.combinations(ordered, 2):
+            if label_a.casefold() == label_b.casefold():
+                continue
             candidates.append({
                 "base_mint": base_mint,
                 "quote_mint": pair_quote_mint,
                 "dex_a": label_a,
                 "dex_b": label_b,
+                "dex_id_a": id_a,
+                "dex_id_b": id_b,
                 "pool_a": pool_a,
                 "pool_b": pool_b,
             })
@@ -180,8 +190,8 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
 
     dex_counts: dict[str, int] = {}
     quote_counts: dict[str, int] = {}
-    base_venues: dict[str, set[str]] = defaultdict(set)
-    base_pool_counts: dict[str, int] = defaultdict(int)
+    mapped_venues_by_mint: dict[str, dict[str, str]] = defaultdict(dict)
+    mapped_pool_counts_by_mint: dict[str, int] = defaultdict(int)
     mapped_quote_pool_count = 0
     for pool in pools:
         dex_key = str(getattr(pool, "dex_id", "") or getattr(pool, "dex", "") or "unknown")
@@ -190,14 +200,32 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         quote_counts[pool_quote] = quote_counts.get(pool_quote, 0) + 1
         if pool_quote != quote_mint:
             continue
-        dex_label = dex_map.get(str(getattr(pool, "dex_id", "") or "").casefold()) or dex_map.get(str(getattr(pool, "dex", "") or "").casefold())
+        dex_id = str(getattr(pool, "dex_id", "") or getattr(pool, "dex", "") or "unknown")
+        dex_label = dex_map.get(dex_id.casefold()) or dex_map.get(str(getattr(pool, "dex", "") or "").casefold())
         if dex_label:
             mapped_quote_pool_count += 1
-            base_venues[pool.base_mint].add(dex_label)
-            base_pool_counts[pool.base_mint] += 1
+            mapped_venues_by_mint[pool.base_mint][dex_id] = dex_label
+            mapped_pool_counts_by_mint[pool.base_mint] += 1
     shared_mints = [
-        {"base_mint": mint, "venues": sorted(venues), "pool_count": base_pool_counts[mint]}
-        for mint, venues in sorted(base_venues.items()) if len(venues) > 1
+        {
+            "base_mint": mint,
+            "dex_ids": sorted(venues),
+            "venues": sorted({label for label in venues.values()}, key=str.casefold),
+            "pool_count": mapped_pool_counts_by_mint[mint],
+        }
+        for mint, venues in sorted(mapped_venues_by_mint.items())
+        if len({label.casefold() for label in venues.values()}) > 1
+    ]
+    same_label_shared_mints = [
+        {
+            "base_mint": mint,
+            "dex_ids": sorted(venues),
+            "jupiter_label": next(iter(venues.values())),
+            "pool_count": mapped_pool_counts_by_mint[mint],
+            "reason": "Distinct source DEX IDs resolve to the same Jupiter label; Jupiter cannot isolate these venues by pool address.",
+        }
+        for mint, venues in sorted(mapped_venues_by_mint.items())
+        if len(venues) > 1 and len({label.casefold() for label in venues.values()}) == 1
     ]
     all_venues_by_mint: dict[str, set[str]] = defaultdict(set)
     all_pool_counts_by_mint: dict[str, int] = defaultdict(int)
@@ -223,6 +251,7 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "pool_count_by_quote_mint": dict(sorted(quote_counts.items(), key=lambda item: (-item[1], item[0]))),
         "mapped_pools_with_requested_quote_mint": mapped_quote_pool_count,
         "shared_base_mints_across_mapped_dexes": shared_mints,
+        "shared_base_mints_blocked_by_same_jupiter_label": same_label_shared_mints,
         "base_mint_coverage_by_dex_id": {
             dex_id: {"unique_base_mints": len(mints), "pool_count": base_pools_by_dex[dex_id]}
             for dex_id, mints in sorted(base_mints_by_dex.items())
@@ -386,11 +415,18 @@ def main():
         print("Shared base mints across all DEX IDs: none")
     print(f"Mapped pools with requested quote mint: {diag['mapped_pools_with_requested_quote_mint']}")
     if diag["shared_base_mints_across_mapped_dexes"]:
-        print("Shared base mints across mapped DEXes:")
+        print("Shared base mints across mapped DEXes with distinct Jupiter labels:")
         for item in diag["shared_base_mints_across_mapped_dexes"][:20]:
-            print(f"  {item['base_mint']}: venues={item['venues']} pools={item['pool_count']}")
+            print(f"  {item['base_mint']}: dex_ids={item['dex_ids']} labels={item['venues']} pools={item['pool_count']}")
     else:
-        print("Shared base mints across mapped DEXes: none")
+        print("Shared base mints across mapped DEXes with distinct Jupiter labels: none")
+    if diag["shared_base_mints_blocked_by_same_jupiter_label"]:
+        print("Shared base mints blocked because source DEX IDs share one Jupiter label:")
+        for item in diag["shared_base_mints_blocked_by_same_jupiter_label"][:20]:
+            print(f"  {item['base_mint']}: dex_ids={item['dex_ids']} label={item['jupiter_label']} pools={item['pool_count']}")
+            print("   ", item["reason"])
+    else:
+        print("Shared base mints blocked by same Jupiter label: none")
     print(f"Potential cross-DEX token/venue pairs: {result['candidate_pair_count']}")
     print(f"Pairs quoted: {result['scanned_pair_count']} (limit {args.max_pairs})")
     if result["unmapped_dex_ids"]:
