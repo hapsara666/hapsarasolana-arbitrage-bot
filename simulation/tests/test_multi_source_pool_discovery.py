@@ -1,0 +1,105 @@
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import multi_source_pool_discovery as discovery
+
+
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+USDC = discovery.DEFAULT_QUOTE_MINT
+TOKEN = "TOKEN_MINT"
+
+
+class MultiSourceDiscoveryTests(unittest.TestCase):
+    def test_timestamp_supports_seconds_milliseconds_and_iso(self):
+        expected = NOW.timestamp() - 60
+        self.assertAlmostEqual(discovery._timestamp_seconds(expected), expected)
+        self.assertAlmostEqual(discovery._timestamp_seconds(expected * 1000), expected)
+        self.assertAlmostEqual(
+            discovery._timestamp_seconds("2026-12-10T11:59:00Z"), expected
+        )
+
+    @patch("multi_source_pool_discovery._get_json")
+    def test_raydium_pool_list_normalizes_quote_orientation(self, mocked_get):
+        mocked_get.return_value = {
+            "success": True,
+            "data": {"data": [{
+                "id": "RAY_POOL",
+                "mintA": {"address": USDC, "symbol": "USDC"},
+                "mintB": {"address": TOKEN, "symbol": "ABC"},
+                "tvl": 900,
+                "openTime": NOW.timestamp() - 120,
+                "price": 1.25,
+            }]},
+        }
+        pools = discovery.fetch_raydium_pools(now=NOW)
+        self.assertEqual(len(pools), 1)
+        self.assertEqual(pools[0].address, "RAY_POOL")
+        self.assertEqual(pools[0].base_mint, TOKEN)
+        self.assertEqual(pools[0].quote_mint, USDC)
+        self.assertEqual(pools[0].dex_id, "raydium")
+        self.assertEqual(pools[0].age_seconds, 120)
+
+    @patch("multi_source_pool_discovery._get_json")
+    def test_raydium_skips_unknown_age_and_non_quote_pair(self, mocked_get):
+        mocked_get.return_value = {
+            "success": True,
+            "data": {"data": [
+                {"id": "NO_AGE", "mintA": {"address": TOKEN, "symbol": "ABC"},
+                 "mintB": {"address": USDC, "symbol": "USDC"}, "tvl": 900},
+                {"id": "OTHER_QUOTE", "mintA": {"address": TOKEN, "symbol": "ABC"},
+                 "mintB": {"address": "OTHER", "symbol": "OTHER"}, "tvl": 900,
+                 "openTime": NOW.timestamp() - 20},
+            ]},
+        }
+        self.assertEqual(discovery.fetch_raydium_pools(now=NOW), [])
+
+    @patch("multi_source_pool_discovery._get_json")
+    def test_dexscreener_expands_token_pairs_and_deduplicates(self, mocked_get):
+        pair = {
+            "chainId": "solana", "dexId": "orca", "pairAddress": "ORCA_POOL",
+            "baseToken": {"address": USDC, "symbol": "USDC"},
+            "quoteToken": {"address": TOKEN, "symbol": "ABC"},
+            "liquidity": {"usd": 700},
+            "pairCreatedAt": int((NOW.timestamp() - 30) * 1000),
+            "priceUsd": "2.5",
+        }
+        mocked_get.side_effect = [[pair], [pair]]
+        pools = discovery.fetch_dexscreener_token_pools(
+            [TOKEN, TOKEN], now=NOW, request_interval=0
+        )
+        self.assertEqual(len(pools), 1)
+        self.assertEqual(pools[0].base_mint, TOKEN)
+        self.assertEqual(pools[0].quote_mint, USDC)
+        self.assertEqual(pools[0].dex_id, "orca")
+        self.assertEqual(pools[0].age_seconds, 30)
+        mocked_get.assert_called_once()
+
+    @patch("multi_source_pool_discovery.fetch_dexscreener_token_pools")
+    @patch("multi_source_pool_discovery.fetch_raydium_pools")
+    @patch("new_pool_scanner.fetch_new_pools")
+    def test_source_failure_does_not_discard_other_sources(
+        self, mocked_gecko, mocked_raydium, mocked_dex
+    ):
+        pool = discovery.DiscoveredPool(
+            dex="Raydium", dex_id="raydium", address="R1", pair="ABC/USDC",
+            base_mint=TOKEN, base_symbol="ABC", quote_symbol="USDC",
+            tvl_usd=500, age_seconds=60, base_price_usd=1.0, quote_mint=USDC,
+        )
+        mocked_gecko.side_effect = RuntimeError("indexer unavailable")
+        mocked_raydium.return_value = [pool]
+        mocked_dex.return_value = []
+        result = discovery.fetch_multi_source_pools(now=NOW)
+        self.assertEqual([item.address for item in result["pools"]], ["R1"])
+        self.assertIn("GeckoTerminal", result["source_errors"])
+        self.assertEqual(result["source_counts"]["Raydium API"], 1)
+
+    def test_rejects_negative_dexscreener_interval(self):
+        with self.assertRaises(ValueError):
+            discovery.fetch_dexscreener_token_pools(
+                [TOKEN], request_interval=-1, now=NOW
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
