@@ -144,7 +144,7 @@ Example (replace the DEX label with an exact label from \`--list-dexes\`):
 
 \`\`\`bash
 python cross_dex_arb.py \\
-  --base-mint So11111111111111111111111111111111111111112 \\
+  --base-mint TOKEN_MINT \\
   --amount 100 \\
   --dex-a Raydium \\
   --dex-b "Orca V2" \\
@@ -200,12 +200,9 @@ python auto_cross_dex_scan.py \\
   --dex-map "raydium=Raydium;orca=Orca V2"
 \`\`\`
 
-Unmapped venues are skipped and reported. Pools not paired against wrapped SOL (WSOL) are skipped. Quote requests are rate-spaced and capped by \`--max-pairs\`.
+Unmapped venues are skipped and reported. Pools not paired against wrapped SOL (WSOL) are skipped. Quote requests are rate-spaced and capped by `--max-pairs`.
 
-The quote asset is configurable. For wrapped SOL-quoted pools, use the WSOL mint,
-\`--quote-decimals 9\`, and provide a current \`--quote-token-price-usd\` so the
-simulator converts its USD-denominated fee estimates into SOL correctly. For
-USDC, the defaults are 6 decimals and USD price 1.
+The quote asset is fixed to wrapped SOL (WSOL) and 9 decimals. The amount and all fee/profit calculations are in SOL; no SOL/USD conversion is used. The `--min-tvl 200` option is still an indexer USD-liquidity filter for discovery only, not a profit or fee input.
 
 **Important:** Jupiter restricts quotes by DEX label, not by the exact candidate pool address printed in the report. It may quote another pool on that DEX. Quotes are separate and non-atomic; indexed TVL does not guarantee quote depth or fillability. This remains a paper simulator with no wallet, signing, transaction building, or transaction sending.
 
