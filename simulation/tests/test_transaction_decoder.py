@@ -74,6 +74,8 @@ class TransactionDecoderTests(unittest.TestCase):
         self.assertEqual(candidate["creator"], "KEY2")
         self.assertEqual(candidate["base_mint"], "KEY3")
         self.assertEqual(candidate["quote_mint"], "KEY4")
+        self.assertEqual(candidate["vault_0"], "KEY9")
+        self.assertEqual(candidate["vault_1"], "KEY10")
         self.assertEqual(candidate["account_count"], 18)
         self.assertTrue(candidate["account_count_valid"])
         self.assertEqual(candidate["status"], "INSTRUCTION_CANDIDATE")
