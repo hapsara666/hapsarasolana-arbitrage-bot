@@ -9,6 +9,13 @@ class SolanaRpcWebSocketTests(unittest.TestCase):
             self.assertIn(term,names)
     def test_pool_creation_hints(self):
         self.assertTrue(is_pool_creation_candidate(["Program log: Instruction: InitializePool"]))
+    def test_meteora_dbc_virtual_pool_initializers_are_candidates(self):
+        self.assertTrue(is_pool_creation_candidate([
+            "Program log: Instruction: InitializeVirtualPoolWithSplToken"
+        ]))
+        self.assertTrue(is_pool_creation_candidate([
+            "Program log: Instruction: InitializeVirtualPoolWithToken2022"
+        ]))
         self.assertTrue(is_pool_creation_candidate(["initialize_lb_pair"]))
     def test_unrelated_logs(self): self.assertFalse(is_pool_creation_candidate(["Instruction: Swap"]))
     def test_override_parser(self):
