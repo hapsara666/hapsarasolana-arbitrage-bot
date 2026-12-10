@@ -269,7 +269,9 @@ def to_raydium_cpmm_quote_snapshot(
     verification: dict[str, Any], dex_id: str = "raydium"
 ) -> ConstantProductPoolSnapshot:
     """Convert a fully eligible same-slot Raydium CPMM result to local CPMM math."""
-    if not isinstance(verification, dict) or verification.get("quote_eligible") is not True:
+    if (not isinstance(verification, dict)
+            or verification.get("status") != "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY"
+            or verification.get("quote_eligible") is not True):
         reason = verification.get("quote_block_reason") if isinstance(verification, dict) else None
         raise ValueError(reason or "A quote-eligible Raydium CPMM verification result is required")
     pool = verification.get("pool_state")
