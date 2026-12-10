@@ -214,7 +214,7 @@ Unmapped venues are skipped and reported. Pools not paired against the configure
 
 - **GeckoTerminal:** paginated Solana new-pools feed.
 - **Raydium API v3:** queries pools for token mints discovered by GeckoTerminal or supplied with `--seed-mints`; if there are no seed mints, it falls back to the first liquidity-sorted pool-list page. A usable `openTime` is required for the age filter.
-- **DEX Screener:** queries the documented Solana token-pairs endpoint for token mints discovered by GeckoTerminal/Raydium or supplied with `--seed-mints`. This expands coverage to other DEX venues for known tokens.
+- **DEX Screener:** queries the documented Solana token-pairs endpoint for token mints discovered by GeckoTerminal/Raydium or supplied with `--seed-mints`. This expands coverage to other DEX venues for known tokens. Secondary token expansion is capped at 25 unique mints per scan to limit public API requests.
 
 Example:
 ```bash
