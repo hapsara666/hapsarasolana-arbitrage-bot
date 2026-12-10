@@ -7,6 +7,7 @@ from cross_dex_arb import (
     _validate_quote,
     fetch_dex_quote,
     scan_cross_dex_pair,
+    WSOL_MINT,
 )
 
 
@@ -26,10 +27,10 @@ class CrossDexArbitrageTests(unittest.TestCase):
     def test_two_directions_use_conservative_minimum_outputs_and_costs(self):
         calls = []
         responses = [
-            quote("WSOL", "TOKEN", 1_000_000_000, 2_000_000_000, 1_990_000_000, "Raydium"),
-            quote("TOKEN", "WSOL", 1_990_000_000, 101_000_000, 100_500_000, "Orca V2"),
-            quote("WSOL", "TOKEN", 1_000_000_000, 1_900_000_000, 1_890_000_000, "Orca V2"),
-            quote("TOKEN", "WSOL", 1_890_000_000, 990_000_000, 985_000_000, "Raydium"),
+            quote(WSOL_MINT, "TOKEN", 1_000_000_000, 2_000_000_000, 1_990_000_000, "Raydium"),
+            quote("TOKEN", WSOL_MINT, 1_990_000_000, 101_000_000, 100_500_000, "Orca V2"),
+            quote(WSOL_MINT, "TOKEN", 1_000_000_000, 1_900_000_000, 1_890_000_000, "Orca V2"),
+            quote("TOKEN", WSOL_MINT, 1_890_000_000, 990_000_000, 985_000_000, "Raydium"),
         ]
 
         def fake_fetch(input_mint, output_mint, amount, dex_label, slippage_bps):
@@ -37,7 +38,7 @@ class CrossDexArbitrageTests(unittest.TestCase):
             return responses.pop(0)
 
         results = scan_cross_dex_pair(
-            "WSOL", "TOKEN", 1_000_000_000, "Raydium", "Orca V2",
+            WSOL_MINT, "TOKEN", 1_000_000_000, "Raydium", "Orca V2",
             slippage_bps=50,
             cost_model=CostModel(
                 network_fee_sol=__import__("decimal").Decimal("0.00001"),
