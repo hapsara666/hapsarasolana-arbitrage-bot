@@ -389,16 +389,15 @@ def decode_orca_snapshot(
         for x in tick_arrays
     ):
         raise ValueError("Supplied tick arrays do not include an initialized current tick array")
-    # The core quote engine consumes an ordered, contiguous tick-array sequence.
-    # Never let missing arrays be silently interpreted as empty liquidity.
+    # The official core sorts the sequence and treats absent adjacent arrays as empty.
     tick_arrays.sort(key=lambda item: item["start_tick_index"])
     for previous, following in zip(tick_arrays, tick_arrays[1:]):
         if following["start_tick_index"] - previous["start_tick_index"] != ticks_per_array:
             raise ValueError("Supplied Orca tick arrays are not contiguous")
 
     oracle = None
-    if oracle_address:
-        oracle = decode_oracle_account(_decode_account_data(accounts[-1]))
+    if oracle_account is not None:
+        oracle = decode_oracle_account(_decode_account_data(oracle_account))
         if oracle["whirlpool_bytes_b64"] != _key_from_address_bytes(pool_address):
             raise ValueError("Oracle references a different Whirlpool pool")
     if pool["adaptive_fee_enabled"] and oracle is None:
