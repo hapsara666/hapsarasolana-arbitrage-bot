@@ -170,9 +170,8 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
     indexer_passed = [x for x in matches if x["indexer_filters_pass"]]
     verified = [
         x for x in indexer_passed
-        if (x.get("onchain_verification") or {}).get("status") in (
-            "ONCHAIN_VAULTS_VERIFIED", "ONCHAIN_VAULTS_VERIFIED_PRICE_UNAVAILABLE"
-        )
+        if (x.get("onchain_verification") or {}).get("status") == "ONCHAIN_VAULTS_VERIFIED"
+        and isinstance((x.get("onchain_verification") or {}).get("combined_filter_pass"), bool)
     ]
     onchain_filter_passed = [
         x for x in verified
