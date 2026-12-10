@@ -70,6 +70,64 @@ def validate_snapshot(pool: ConstantProductPoolSnapshot, current_slot: int,
         )
 
 
+
+def snapshot_from_verified_vaults(
+    pool_address: str,
+    dex_id: str,
+    verification: dict[str, Any],
+    mint_a: str,
+    mint_b: str,
+    fee_bps: int,
+    context_slot: int,
+    curve_type: str = "constant_product",
+) -> ConstantProductPoolSnapshot:
+    """Build a snapshot only from the existing verifier's successful vault result.
+
+    The verifier may return either ONCHAIN_VAULTS_VERIFIED or
+    ONCHAIN_VAULTS_VERIFIED_PRICE_UNAVAILABLE. USD pricing is not needed for
+    reserve-based quote math; both vault mint identities and raw balances are.
+    """
+    if not isinstance(verification, dict) or verification.get("status") not in {
+        "ONCHAIN_VAULTS_VERIFIED",
+        "ONCHAIN_VAULTS_VERIFIED_PRICE_UNAVAILABLE",
+    }:
+        raise ValueError("Only successfully verified on-chain vault results are accepted")
+    if not mint_a or not mint_b or mint_a == mint_b:
+        raise ValueError("Two distinct expected mint addresses are required")
+    vaults = verification.get("vaults")
+    if not isinstance(vaults, list) or len(vaults) != 2:
+        raise ValueError("Verified result must contain exactly two vaults")
+    by_mint = {}
+    for vault in vaults:
+        if not isinstance(vault, dict):
+            raise ValueError("Verified vault entry is invalid")
+        mint = vault.get("mint")
+        if not isinstance(mint, str) or mint in by_mint:
+            raise ValueError("Verified vault mints are missing or duplicated")
+        raw = vault.get("raw_amount")
+        decimals = vault.get("decimals")
+        if not isinstance(raw, str) or not raw.isdigit():
+            raise ValueError("Verified vault raw_amount must be a non-negative integer string")
+        _require_int("verified vault decimals", decimals)
+        by_mint[mint] = (int(raw), decimals)
+    if set(by_mint) != {mint_a, mint_b}:
+        raise ValueError("Verified vault mints do not match the requested pool mints")
+    reserve_a, decimals_a = by_mint[mint_a]
+    reserve_b, decimals_b = by_mint[mint_b]
+    return ConstantProductPoolSnapshot(
+        pool_address=pool_address,
+        dex_id=dex_id,
+        mint_a=mint_a,
+        mint_b=mint_b,
+        reserve_a_raw=reserve_a,
+        reserve_b_raw=reserve_b,
+        decimals_a=decimals_a,
+        decimals_b=decimals_b,
+        fee_bps=fee_bps,
+        context_slot=context_slot,
+        curve_type=curve_type,
+    )
+
 def quote_exact_in(pool: ConstantProductPoolSnapshot, input_mint: str,
                    output_mint: str, amount_in_raw: int, current_slot: int,
                    max_slot_lag: int = 150) -> dict[str, Any]:
