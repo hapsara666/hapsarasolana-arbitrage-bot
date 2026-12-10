@@ -72,9 +72,13 @@ def derive_orca_tick_array_addresses(
         raise ValueError("array_count must be between one and six")
     pool_key = _base58_decode_32(pool_address)
     program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
+    if not MIN_TICK_INDEX <= tick_current_index <= MAX_TICK_INDEX:
+        raise ValueError("tick_current_index is outside Orca's supported tick range")
     width = TICKS_PER_ARRAY * tick_spacing
     current_start = (tick_current_index // width) * width
-    min_start = MIN_TICK_INDEX - (MIN_TICK_INDEX % width + width)
+    # Rust's i32 remainder keeps the dividend sign; Python's % does not.
+    # Match Orca's MIN_TICK_INDEX - (MIN_TICK_INDEX % width + width).
+    min_start = MIN_TICK_INDEX + (abs(MIN_TICK_INDEX) % width) - width
     max_start = (MAX_TICK_INDEX // width) * width
     if array_count == 1:
         starts = [current_start]
