@@ -118,3 +118,70 @@ Phoenix Legacy `InitializeMarket` and OpenBook v2 `createMarket` market-initiali
 - `ONCHAIN_FILTER_PASS`: exact match, verified vaults and mints, available indexed prices, and transaction blockTime all passed.
 
 Only `ONCHAIN_FILTER_PASS` passes this verification stage. It is not a profitable arbitrage signal. The USD estimate still multiplies on-chain balances by external indexed prices; it is not a native oracle valuation.
+
+
+## Two-sided cross-DEX arbitrage quote simulator (read-only)
+
+\`simulation/cross_dex_arb.py\` compares both round-trip directions between two
+Jupiter DEX labels:
+- quote token -> base token, restricted to DEX A; then base -> quote token,
+  restricted to DEX B;
+- quote token -> base token, restricted to DEX B; then base -> quote token,
+  restricted to DEX A.
+
+It uses Jupiter Swap API v1 \`GET /quote\` with \`dexes=<one label>\`,
+\`swapMode=ExactIn\`, and \`onlyDirectRoutes=true\`. The quote endpoint is read-only.
+No \`taker\` is supplied, and the program never calls a transaction-building,
+signing, swap, or execution endpoint. Jupiter's DEX label map can be inspected
+with:
+
+\`\`\`bash
+cd simulation
+python cross_dex_arb.py --list-dexes
+\`\`\`
+
+Example (replace the DEX label with an exact label from \`--list-dexes\`):
+
+\`\`\`bash
+python cross_dex_arb.py \\
+  --base-mint So11111111111111111111111111111111111111112 \\
+  --amount 100 \\
+  --dex-a Raydium \\
+  --dex-b "Orca V2" \\
+  --slippage-bps 50 \\
+  --network-fee-usd 0.01 \\
+  --priority-fee-usd 0.02 \\
+  --safety-buffer-usd 0.02
+\`\`\`
+
+The starting/ending token defaults to Solana USDC and the amount is entered in
+human USDC units (not raw lamports). \`--quote-decimals\` defaults to 6 and
+\`--quote-token-price-usd\` defaults to 1. Set both correctly if using another
+quote token.
+
+### How net profit is estimated
+
+- The first leg's \`otherAmountThreshold\` (minimum output after slippage) is
+  used as the exact input amount for the second quote. It does not use the
+  optimistic first-leg \`outAmount\`.
+- The second leg's \`otherAmountThreshold\` is treated as the conservative final
+  quote-token output.
+- Jupiter quote outputs already include route/DEX swap fees; do not subtract
+  those fees a second time.
+- Configured network fee, priority fee and safety buffer are converted from USD
+  to quote-token raw units and deducted from the conservative round-trip result.
+- Both directions are tested. A route is called net-positive only if its
+  conservative minimum output exceeds the starting amount plus estimated costs.
+- The program rejects routes whose reported route-plan DEX labels do not match
+  the requested DEX label, rejects mismatched mint/amount fields, and expires
+  quote pairs that take longer than the configured quote window.
+
+### Important limitations
+
+This is a quote-based paper signal, not an executable arbitrage guarantee.
+The two quotes are requested separately and are not an atomic two-leg transaction;
+prices can move between requests. Network/priority fees and the safety buffer
+are estimates entered by the operator; account rent, failed-transaction costs,
+MEV, market movement and actual landing risk may not be fully represented.
+The simulator does not inspect a wallet, construct a transaction, sign, or send
+anything. A positive result is not a promise of profit.
