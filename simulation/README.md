@@ -268,9 +268,10 @@ The quote engine:
 - Never fetches wallet data, constructs instructions, signs, submits, or withdraws.
 
 Important limitations:
-- This engine supports **constant-product pools only**. Raydium CPMM has a
-  protocol-aware same-slot adapter and exact-fee conversion helper; automatic
-  discovery-scanner integration is still pending.
+- This engine supports **constant-product pools only**. The automatic scanner
+  can verify selected Raydium CPMM pools and attach a local single-pool quote
+  preview when `SOLANA_RPC_URL` is configured. Full local cross-DEX cycle
+  simulation still requires a verified quote adapter for the other venue.
 - The fee must be supplied from verified protocol/pool configuration; do not
   assume one fee applies to every pool on a DEX. Exact numerator/denominator
   fees are supported for Raydium CPMM.
@@ -434,13 +435,16 @@ result = fetch_raydium_cpmm_snapshot(
     expected_mints=("TOKEN_MINT_A", "TOKEN_MINT_B"),
     commitment="confirmed",
 )
-print(result["status"], result["context_slot"])
+print(result["status"], result["context_slot"], result["current_slot"])
 print("Quote eligible:", result["quote_eligible"])
 print("Reserves:", [vault["raw_amount"] for vault in result["vaults"]])
 ```
 
 The initial discovery read and final coherent read are separate RPC requests;
 the final read is the only source of accepted pool/config/vault/mint values.
-No transaction is built, signed, or sent. The adapter can be called directly
-for a known Raydium CPMM pool address and converted to a local quote snapshot
-when eligible. Automatic candidate-scanner integration remains pending.
+No transaction is built, signed, or sent. The automatic cross-DEX scanner
+also invokes this adapter for selected Raydium candidates when
+`SOLANA_RPC_URL` is configured. It reports a local WSOL-to-token exact-in
+preview only after on-chain verification. This preview is not a two-pool
+arbitrage cycle; Jupiter quotes remain restricted by DEX label and are not
+guaranteed to use the indexed pool addresses.
