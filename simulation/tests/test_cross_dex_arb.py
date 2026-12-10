@@ -43,7 +43,7 @@ class CrossDexArbitrageTests(unittest.TestCase):
                 network_fee_sol=__import__("decimal").Decimal("0.00001"),
                 priority_fee_sol=__import__("decimal").Decimal("0.00002"),
                 safety_buffer_sol=__import__("decimal").Decimal("0.00002"),
-                quote_decimals=6,
+                quote_decimals=9,
             ),
             quote_fetcher=fake_fetch,
             sleep_fn=lambda _: None,
