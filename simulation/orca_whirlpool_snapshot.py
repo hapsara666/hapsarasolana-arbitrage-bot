@@ -241,11 +241,14 @@ def decode_orca_snapshot(
     mint_a_address: str | None = None,
     mint_b_address: str | None = None,
     validate_vaults: bool = False,
+    tick_array_start_indexes: Iterable[int] | None = None,
 ) -> dict[str, Any]:
     """Decode and cross-link Orca accounts from one coherent RPC snapshot.
 
     The caller supplies tick-array addresses derived with Orca's canonical PDA
-    rules. Missing arrays are rejected; callers must not fabricate empty arrays.
+    rules. When exact start indexes are supplied, a missing non-current PDA is
+    represented as an uninitialized array, matching Orca's official SDK behavior.
+    Missing current arrays and malformed existing accounts are always rejected.
     """
     if (not isinstance(snapshot, dict)
             or not isinstance(snapshot.get("context_slot"), int)
@@ -270,20 +273,40 @@ def decode_orca_snapshot(
     if len(set(addresses)) != len(addresses):
         raise ValueError("Orca snapshot account addresses must be unique")
 
-    accounts = []
-    orca_addresses = (pool_address,) + tick_addresses + ((oracle_address,) if oracle_address else ())
-    for address in orca_addresses:
-        account = account_from_snapshot(snapshot, address)
-        if account.get("owner") != ORCA_WHIRLPOOL_PROGRAM_ID:
+    def snapshot_entry(address: str) -> dict[str, Any]:
+        entries = snapshot.get("accounts")
+        if not isinstance(entries, list):
+            raise ValueError("Snapshot accounts are missing")
+        matches = [entry for entry in entries
+                   if isinstance(entry, dict) and entry.get("address") == address]
+        if len(matches) != 1:
+            raise ValueError("Account address is missing or ambiguous in this snapshot")
+        return matches[0]
+
+    pool_account = account_from_snapshot(snapshot, pool_address)
+    if pool_account.get("owner") != ORCA_WHIRLPOOL_PROGRAM_ID:
+        raise ValueError("Orca account owner program mismatch")
+    oracle_account = None
+    if oracle_address is not None:
+        oracle_account = account_from_snapshot(snapshot, oracle_address)
+        if oracle_account.get("owner") != ORCA_WHIRLPOOL_PROGRAM_ID:
             raise ValueError("Orca account owner program mismatch")
-        accounts.append(account)
+    tick_entries = [snapshot_entry(address) for address in tick_addresses]
+    if tick_array_start_indexes is not None:
+        starts_hint = tuple(tick_array_start_indexes)
+        if len(starts_hint) != len(tick_addresses) or any(
+            isinstance(x, bool) or not isinstance(x, int) for x in starts_hint
+        ):
+            raise ValueError("Tick-array start indexes must match the supplied PDA list")
+    else:
+        starts_hint = None
 
     mint_accounts = []
     for address in mint_addresses:
         mint_account = account_from_snapshot(snapshot, address)
         mint_accounts.append(decode_classic_spl_mint_account(mint_account))
 
-    pool = decode_whirlpool_account(_decode_account_data(accounts[0]))
+    pool = decode_whirlpool_account(_decode_account_data(pool_account))
     if validate_vaults:
         _validate_whirlpool_pda(pool_address, pool)
     vault_a_address = _address_from_key_b64(pool["token_vault_a_bytes_b64"])
@@ -314,23 +337,58 @@ def decode_orca_snapshot(
         if supplied_mints != expected_mints:
             raise ValueError("Supplied mint addresses do not match Whirlpool token mint order")
     tick_arrays = []
-    for account in accounts[1:1 + len(tick_addresses)]:
-        decoded = decode_fixed_tick_array_account(_decode_account_data(account))
-        if decoded["whirlpool_bytes_b64"] != _key_from_address_bytes(pool_address):
-            raise ValueError("Tick array references a different Whirlpool pool")
-        tick_arrays.append(decoded)
-
-    if len({x["start_tick_index"] for x in tick_arrays}) != len(tick_arrays):
-        raise ValueError("Duplicate Orca tick-array start indexes")
     tick_spacing = pool["tick_spacing"]
     if tick_spacing < 1:
         raise ValueError("Whirlpool tick spacing is invalid")
     ticks_per_array = TICKS_PER_ARRAY * tick_spacing
+    current_start = (pool["tick_current_index"] // ticks_per_array) * ticks_per_array
+    if starts_hint is not None:
+        if len(set(starts_hint)) != len(starts_hint) or any(
+            start % ticks_per_array != 0 for start in starts_hint
+        ):
+            raise ValueError("Tick-array start indexes are duplicated or misaligned")
+        if current_start not in starts_hint:
+            raise ValueError("Supplied tick arrays do not include the current tick array")
+    for index, (address, entry) in enumerate(zip(tick_addresses, tick_entries)):
+        if entry.get("exists") is False and entry.get("account") is None:
+            if starts_hint is None:
+                raise ValueError("Missing tick arrays require their exact derived start indexes")
+            start_tick_index = starts_hint[index]
+            if start_tick_index == current_start:
+                raise ValueError("Current Whirlpool tick array does not exist")
+            ticks = [{
+                "index": tick_index, "initialized": False, "liquidity_net": 0,
+                "liquidity_gross": 0, "fee_growth_outside_a": 0,
+                "fee_growth_outside_b": 0, "reward_growths_outside": [0, 0, 0],
+            } for tick_index in range(TICKS_PER_ARRAY)]
+            tick_arrays.append({
+                "start_tick_index": start_tick_index, "ticks": ticks,
+                "whirlpool_bytes_b64": _key_from_address_bytes(pool_address),
+                "account_exists": False,
+            })
+            continue
+        if entry.get("exists") is not True or not isinstance(entry.get("account"), dict):
+            raise ValueError("Tick-array snapshot entry is malformed")
+        account = entry["account"]
+        if account.get("owner") != ORCA_WHIRLPOOL_PROGRAM_ID:
+            raise ValueError("Orca account owner program mismatch")
+        decoded = decode_fixed_tick_array_account(_decode_account_data(account))
+        if decoded["whirlpool_bytes_b64"] != _key_from_address_bytes(pool_address):
+            raise ValueError("Tick array references a different Whirlpool pool")
+        if starts_hint is not None and decoded["start_tick_index"] != starts_hint[index]:
+            raise ValueError("Tick-array PDA account has an unexpected start index")
+        decoded["account_exists"] = True
+        tick_arrays.append(decoded)
+
+    if len({x["start_tick_index"] for x in tick_arrays}) != len(tick_arrays):
+        raise ValueError("Duplicate Orca tick-array start indexes")
     if any(x["start_tick_index"] % ticks_per_array != 0 for x in tick_arrays):
         raise ValueError("Tick-array start index is not aligned to pool tick spacing")
-    current_start = (pool["tick_current_index"] // ticks_per_array) * ticks_per_array
-    if not any(x["start_tick_index"] == current_start for x in tick_arrays):
-        raise ValueError("Supplied tick arrays do not include the current tick array")
+    if not any(
+        x["start_tick_index"] == current_start and x["account_exists"]
+        for x in tick_arrays
+    ):
+        raise ValueError("Supplied tick arrays do not include an initialized current tick array")
     # The core quote engine consumes an ordered, contiguous tick-array sequence.
     # Never let missing arrays be silently interpreted as empty liquidity.
     tick_arrays.sort(key=lambda item: item["start_tick_index"])
