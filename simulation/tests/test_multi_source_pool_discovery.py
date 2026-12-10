@@ -32,13 +32,17 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
                 "price": 1.25,
             }]},
         }
-        pools = discovery.fetch_raydium_pools(now=NOW)
+        stats = {}
+        pools = discovery.fetch_raydium_pools(now=NOW, diagnostics=stats)
         self.assertEqual(len(pools), 1)
         self.assertEqual(pools[0].address, "RAY_POOL")
         self.assertEqual(pools[0].base_mint, TOKEN)
         self.assertEqual(pools[0].quote_mint, USDC)
         self.assertEqual(pools[0].dex_id, "raydium")
         self.assertEqual(pools[0].age_seconds, 120)
+        self.assertEqual(stats["records_seen"], 1)
+        self.assertEqual(stats["quote_pair_matched"], 1)
+        self.assertEqual(stats["accepted"], 1)
 
     @patch("multi_source_pool_discovery._get_json")
     def test_raydium_queries_known_token_mint_pair(self, mocked_get):
@@ -63,7 +67,12 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
                  "openTime": NOW.timestamp() - 20},
             ]},
         }
-        self.assertEqual(discovery.fetch_raydium_pools(now=NOW), [])
+        stats = {}
+        self.assertEqual(discovery.fetch_raydium_pools(now=NOW, diagnostics=stats), [])
+        self.assertEqual(stats["records_seen"], 2)
+        self.assertEqual(stats["quote_pair_matched"], 1)
+        self.assertEqual(stats["quote_pair_mismatch"], 1)
+        self.assertEqual(stats["missing_open_time"], 1)
 
     @patch("multi_source_pool_discovery._get_json")
     def test_dexscreener_expands_token_pairs_and_deduplicates(self, mocked_get):
