@@ -1,6 +1,6 @@
 import unittest
 
-from orca_quote_adapter import build_orca_core_quote_input
+from orca_quote_adapter import build_orca_core_quote_input, run_orca_core_quote
 
 
 def fake_snapshot():
@@ -92,6 +92,25 @@ class OrcaQuoteAdapterTests(unittest.TestCase):
             fake_snapshot(), 1, True, 50, 1, current_slot=126, max_slot_age=3
         )
         self.assertEqual(result["snapshot_freshness"]["slot_age"], 3)
+
+    def test_rejects_invalid_vault_balance_types(self):
+        for bad_amount in ("100", True, -1, 1 << 64):
+            with self.subTest(amount=bad_amount):
+                snapshot = fake_snapshot()
+                snapshot["vault_a"]["amount_raw"] = bad_amount
+                with self.assertRaises(ValueError):
+                    build_orca_core_quote_input(
+                        snapshot, 1, True, 50, 1, current_slot=124
+                    )
+
+    def test_rejects_non_finite_or_non_positive_timeout(self):
+        for timeout in (float("nan"), float("inf"), float("-inf"), 0, -1, True):
+            with self.subTest(timeout=timeout):
+                with self.assertRaisesRegex(ValueError, "finite positive"):
+                    run_orca_core_quote(
+                        fake_snapshot(), 1, True, 50, 1,
+                        current_slot=124, timeout_seconds=timeout,
+                    )
 
     def test_rejects_adaptive_snapshot_without_oracle(self):
         snapshot = fake_snapshot()
