@@ -26,11 +26,12 @@ stdout. The input is a validated snapshot converted to the facade shape:
 - `quote`: `token_in_raw`, `specified_token_a`, `slippage_tolerance_bps`,
   and a caller-supplied `timestamp_unix`.
 
-The bridge deliberately rejects non-null transfer-fee parameters. The current
-Python snapshot decoder has not yet verified mint account ownership/extensions,
-so it is not safe to assume Token-2022 transfer fees are absent. This bridge
-also does not validate Solana account addresses or snapshot slots itself;
-those remain the Python adapter's responsibility.
+The bridge deliberately rejects non-null transfer-fee parameters. The Python
+snapshot decoder now validates classic SPL Token mint ownership, initialization,
+fixed 82-byte layout, and pool mint ordering. Token-2022 mints are rejected
+until extension-aware fee handling is implemented. The Python adapter
+(`simulation/orca_quote_adapter.py`) converts a decoded snapshot into the
+strict bridge input and invokes the local binary without a shell.
 
 Example:
 
@@ -42,11 +43,12 @@ A successful result contains raw integer amounts: estimated output, minimum
 output after slippage, trade fee, and fee-rate bounds. No human-token decimal
 conversion is performed here.
 
-**Important:** this is a quote-math component only, not a transaction simulator
-or proof of executable arbitrage. It must not be marked quote-eligible until
-the caller verifies coherent account provenance, pool/tick-array sequence,
-current timestamp, mint programs, and any transfer-fee extensions. The bridge
-sets `simulation_only=true` and `transactions_sent=false` in all responses.
+**Important:** the adapter currently returns `quote_eligible=false` even when
+the core produces a mathematical quote. Vault token-account mint/owner/balance
+checks and live snapshot slot-age validation are not yet integrated. This is
+not a transaction simulator or proof of executable arbitrage. Token-2022 and
+transfer-fee extensions remain unsupported. The bridge sets
+`simulation_only=true` and `transactions_sent=false` in all responses.
 
 ## Upstream
 
