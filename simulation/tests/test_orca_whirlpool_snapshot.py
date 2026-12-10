@@ -258,7 +258,8 @@ class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
             {"address": vault_b, "exists": True, "account": account(make_token_account(key32(3), 222), SPL_TOKEN_PROGRAM_ID)},
         ]}
         result = decode_orca_snapshot(
-            snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b
+            snap, pool, [tick], mint_a_address=mint_a, mint_b_address=mint_b,
+            validate_vaults=True,
         )
         self.assertEqual(result["vault_a"]["amount_raw"], 111)
         self.assertEqual(result["vault_b"]["amount_raw"], 222)
