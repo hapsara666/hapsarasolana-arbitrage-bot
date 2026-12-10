@@ -168,6 +168,15 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
         self.assertEqual(quote["input_after_fee_raw"], 99)
         self.assertGreater(quote["output_amount_raw"], 0)
 
+    def test_rejects_accrued_fee_counters_above_vault_balance(self):
+        pool_data = make_pool()
+        u64(pool_data, 341, 6000)
+        self.accounts[self.pool_address] = rpc_account(RAYDIUM_CPMM_PROGRAM_ID, pool_data)
+        with self.assertRaisesRegex(ValueError, "fee-adjusted reserves"):
+            build_raydium_cpmm_snapshot(
+                self.fake_fetch(list(self.accounts)), self.pool_address
+            )
+
     def test_token_2022_pool_is_verified_but_not_quote_eligible(self):
         token_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
         pool_data = make_pool()
