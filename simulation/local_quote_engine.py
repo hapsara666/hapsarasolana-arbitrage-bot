@@ -29,6 +29,8 @@ class ConstantProductPoolSnapshot:
     fee_bps: int
     context_slot: int
     curve_type: str = "constant_product"
+    fee_rate_numerator: int | None = None
+    fee_rate_denominator: int | None = None
 
 
 def _require_int(name: str, value: Any, minimum: int = 0) -> int:
@@ -57,8 +59,16 @@ def validate_snapshot(pool: ConstantProductPoolSnapshot, current_slot: int,
     if pool.decimals_a > 18 or pool.decimals_b > 18:
         raise ValueError("Token decimals must be between 0 and 18")
     _require_int("fee_bps", pool.fee_bps)
-    if pool.fee_bps >= BPS_DENOMINATOR:
-        raise ValueError("fee_bps must be below 10000")
+    if (pool.fee_rate_numerator is None) != (pool.fee_rate_denominator is None):
+        raise ValueError("Exact fee numerator and denominator must be supplied together")
+    if pool.fee_rate_numerator is None:
+        if pool.fee_bps >= BPS_DENOMINATOR:
+            raise ValueError("fee_bps must be below 10000")
+    else:
+        _require_int("fee_rate_numerator", pool.fee_rate_numerator)
+        _require_int("fee_rate_denominator", pool.fee_rate_denominator, 1)
+        if pool.fee_rate_numerator >= pool.fee_rate_denominator:
+            raise ValueError("Exact fee rate must be below 100 percent")
     _require_int("context_slot", pool.context_slot, 1)
     current = _require_int("current_slot", current_slot, 1)
     lag = _require_int("max_slot_lag", max_slot_lag)
@@ -149,10 +159,17 @@ def quote_exact_in(pool: ConstantProductPoolSnapshot, input_mint: str,
     else:
         raise ValueError("Requested mint pair does not match this exact pool")
 
-    # Floor the post-fee input (equivalently round the fee up) so
-    # integer rounding never overstates the amount entering the curve.
-    amount_after_fee = (amount * (BPS_DENOMINATOR - pool.fee_bps)) // BPS_DENOMINATOR
-    fee_raw = amount - amount_after_fee
+    # Raydium uses a 1,000,000 denominator and ceil-divides the fee.
+    # The basis-point path preserves the same conservative integer behavior.
+    if pool.fee_rate_numerator is not None:
+        fee_raw = (
+            amount * pool.fee_rate_numerator + pool.fee_rate_denominator - 1
+        ) // pool.fee_rate_denominator
+    else:
+        fee_raw = (
+            amount * pool.fee_bps + BPS_DENOMINATOR - 1
+        ) // BPS_DENOMINATOR
+    amount_after_fee = amount - fee_raw
     if amount_after_fee <= 0:
         raise ValueError("Input amount is too small after pool fee rounding")
     output_raw = (reserve_out * amount_after_fee) // (reserve_in + amount_after_fee)
@@ -167,6 +184,14 @@ def quote_exact_in(pool: ConstantProductPoolSnapshot, input_mint: str,
         "output_mint": output_mint,
         "input_amount_raw": amount,
         "pool_fee_raw": fee_raw,
+        "fee_rate_numerator": (
+            pool.fee_rate_numerator if pool.fee_rate_numerator is not None
+            else pool.fee_bps
+        ),
+        "fee_rate_denominator": (
+            pool.fee_rate_denominator if pool.fee_rate_denominator is not None
+            else BPS_DENOMINATOR
+        ),
         "input_after_fee_raw": amount_after_fee,
         "output_amount_raw": output_raw,
         "input_decimals": input_decimals,
