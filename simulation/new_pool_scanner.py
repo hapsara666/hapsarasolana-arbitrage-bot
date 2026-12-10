@@ -211,6 +211,8 @@ def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES,
     resources_by_id: dict[str, dict[str, Any]] = {}
     included_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     meta = {}
+    pages_fetched = 0
+    pagination_warning = None
     for page in range(1, max_pages + 1):
         if page > 1 and request_interval:
             time.sleep(request_interval)
@@ -223,11 +225,19 @@ def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES,
             with urlopen(request, timeout=timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
+            if exc.code == 429 and resources_by_id:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                pagination_warning = (
+                    f"HTTP 429 on page {page}; stopped pagination and retained "
+                    f"{pages_fetched} completed page(s). Retry-After={retry_after or 'not provided'}"
+                )
+                break
             raise RuntimeError(f"GeckoTerminal HTTP {exc.code} on page {page}; wait before retrying") from exc
         except (URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"Cannot retrieve valid pool data on page {page}: {exc}") from exc
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
             raise RuntimeError(f"Unexpected API response on page {page}: missing data[]")
+        pages_fetched += 1
         page_data = payload["data"]
         if page == 1:
             meta = payload.get("meta") or {}
@@ -247,8 +257,9 @@ def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES,
         "data": list(resources_by_id.values()),
         "included": list(included_by_key.values()),
         "meta": meta,
-        "pages_fetched": page if max_pages else 0,
+        "pages_fetched": pages_fetched,
         "request_interval_seconds": request_interval,
+        "pagination_warning": pagination_warning,
         "source": "GeckoTerminal paginated new_pools feed",
     }
 
