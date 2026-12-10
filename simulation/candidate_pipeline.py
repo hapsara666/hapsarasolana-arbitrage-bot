@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 
 from new_pool_scanner import eligible_pools, fetch_new_pools
 from transaction_decoder import decode_transaction
+from onchain_pool_verifier import verify_vault_response
 
 _pool_cache = {"at": 0.0, "payload": None}
 
@@ -59,6 +60,75 @@ def _recent_pool_payload():
     return _pool_cache["payload"]
 
 
+def _matching_pool_instruction(decoded: dict, pool_address: str):
+    groups = (
+        "raydium_amm_v4_pool_creations",
+        "raydium_cpmm_pool_creations",
+        "orca_whirlpool_pool_creations",
+        "meteora_dlmm_pool_creations",
+        "pump_swap_pool_creations",
+    )
+    for key in groups:
+        for item in decoded.get(key, []):
+            if item.get("pool_address") == pool_address:
+                return item
+    return None
+
+
+def _verify_match_onchain(decoded: dict, pool) -> dict:
+    instruction = _matching_pool_instruction(decoded, pool.address)
+    if instruction is None:
+        return {"status": "POOL_INSTRUCTION_LAYOUT_UNAVAILABLE", "vaults": []}
+    if not instruction.get("account_count_valid"):
+        return {"status": "INSTRUCTION_ACCOUNT_LAYOUT_INVALID", "vaults": []}
+    vault_0, vault_1 = instruction.get("vault_0"), instruction.get("vault_1")
+    quote_mint = getattr(pool, "quote_mint", None)
+    if not vault_0 or not vault_1 or not pool.base_mint or not quote_mint:
+        return {"status": "VAULT_OR_MINT_METADATA_UNAVAILABLE", "vaults": []}
+    try:
+        response = _rpc("getMultipleAccounts", [[vault_0, vault_1], {
+            "encoding": "jsonParsed", "commitment": "confirmed"
+        }])
+        verified = verify_vault_response(
+            response,
+            (pool.base_mint, quote_mint),
+            {
+                pool.base_mint: pool.base_price_usd,
+                quote_mint: getattr(pool, "quote_price_usd", None),
+            },
+        )
+    except Exception as exc:
+        return {"status": "ONCHAIN_RPC_ERROR", "vaults": [], "message": str(exc)}
+
+    block_time = decoded.get("block_time")
+    if isinstance(block_time, (int, float)) and block_time > 0:
+        age_seconds = time.time() - block_time
+        if age_seconds >= 0:
+            verified["creation_age_minutes"] = round(age_seconds / 60, 3)
+            verified["age_source"] = "Solana transaction blockTime"
+        else:
+            verified["creation_age_minutes"] = None
+            verified["age_source"] = "invalid future blockTime"
+    else:
+        verified["creation_age_minutes"] = None
+        verified["age_source"] = "unavailable; indexer age remains separate"
+
+    estimated_tvl = verified.get("estimated_tvl_usd")
+    chain_age = verified.get("creation_age_minutes")
+    if estimated_tvl is not None and chain_age is not None:
+        verified["onchain_filter_pass"] = (
+            float(estimated_tvl) >= MIN_ONCHAIN_TVL_USD
+            and 0 <= chain_age <= MAX_ONCHAIN_AGE_MINUTES
+        )
+    else:
+        verified["onchain_filter_pass"] = None
+    return verified
+
+
+MIN_ONCHAIN_TVL_USD = 200.0
+MAX_ONCHAIN_AGE_MINUTES = 15.0
+
+
 def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
                       max_age_minutes: float = 15.0) -> dict:
     decoded = get_decoded_transaction(signature)
@@ -83,6 +153,7 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
             "base_mint": pool.base_mint, "tvl_indexed_usd": pool.tvl_usd,
             "age_indexed_minutes": round(age_min, 3),
             "indexer_filters_pass": passed,
+            "onchain_verification": _verify_match_onchain(decoded, pool),
         })
     passed = [x for x in matches if x["indexer_filters_pass"]]
     return {
@@ -106,6 +177,11 @@ def print_report(report: dict) -> None:
         print("  MATCH:", item["dex"], item["pair"], "| TVL(indexer)=$%.2f" % item["tvl_indexed_usd"],
               "| age(indexer)=%.2fm" % item["age_indexed_minutes"],
               "| filters=%s" % item["indexer_filters_pass"])
+        onchain = item.get("onchain_verification") or {}
+        print("  ON-CHAIN:", onchain.get("status"),
+              "| estimated_TVL_USD=", onchain.get("estimated_tvl_usd"),
+              "| creation_age_minutes=", onchain.get("creation_age_minutes"),
+              "| filter_pass=", onchain.get("onchain_filter_pass"))
     decoded = report.get("decoded") or {}
     if decoded:
         print("  DECODED:", len(decoded.get("account_keys", [])), "accounts |",
