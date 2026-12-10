@@ -25,6 +25,7 @@ from raydium_amm_v4_snapshot import (
 )
 from new_pool_scanner import eligible_pools
 from multi_source_pool_discovery import fetch_multi_source_pools
+from priority_fee_estimator import fetch_recent_prioritization_fees, build_fee_estimate
 
 
 
@@ -143,7 +144,11 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   min_token_decimals: int = 6, max_token_decimals: int = 9,
                   token_decimals_fetcher=fetch_mint_decimals,
                   raydium_snapshot_fetcher=None,
-                  raydium_amm_v4_snapshot_fetcher=None):
+                  raydium_amm_v4_snapshot_fetcher=None,
+                  estimate_priority_fees: bool = False,
+                  priority_fee_fetcher=fetch_recent_prioritization_fees,
+                  priority_fee_compute_units: int = 200_000,
+                  priority_fee_percentile: int = 75):
     if max_pairs < 1:
         raise ValueError("max_pairs must be at least 1")
     if not (0 <= min_token_decimals <= max_token_decimals <= 18):
@@ -273,6 +278,29 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
     model = CostModel(quote_decimals=9)
     reports = []
     selected_candidates = candidates[:max_pairs]
+    priority_fee_estimates = {}
+    if estimate_priority_fees:
+        # Advisory only: the estimate is reported separately and is not silently
+        # substituted into CostModel because actual CU use/signature count are unknown.
+        for candidate in selected_candidates:
+            addresses = [candidate["pool_a"].address, candidate["pool_b"].address]
+            try:
+                samples = priority_fee_fetcher(accounts=addresses)
+                estimate = build_fee_estimate(
+                    samples, compute_unit_limit=priority_fee_compute_units,
+                    signature_count=1, percentile=priority_fee_percentile,
+                )
+                estimate["queried_writable_accounts"] = addresses
+                estimate["cost_model_applied"] = False
+            except Exception as exc:
+                estimate = {
+                    "status": "PRIORITY_FEE_LOOKUP_UNAVAILABLE",
+                    "sample_count": 0,
+                    "reason": str(exc),
+                    "queried_writable_accounts": addresses,
+                    "cost_model_applied": False,
+                }
+            priority_fee_estimates[tuple(addresses)] = estimate
     # If an RPC endpoint is configured, verify selected Raydium pools with
     # the protocol-aware CPMM adapter. Tests and callers may inject a fetcher.
     snapshot_fetcher = raydium_snapshot_fetcher
@@ -393,6 +421,9 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                     if address in raydium_local_quotes
                 },
                 "jupiter_quote_pool_specific": False,
+                "priority_fee_estimate": priority_fee_estimates.get((
+                    candidate["pool_a"].address, candidate["pool_b"].address,
+                )),
             })
         if candidate is not candidates[min(len(candidates), max_pairs) - 1] and request_interval > 0:
             time.sleep(request_interval)
@@ -415,6 +446,15 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "pool_diagnostics": pool_diagnostics,
         "quote_mint": quote_mint,
         "quote_decimals": quote_decimals,
+        "priority_fee_estimation_enabled": estimate_priority_fees,
+        "priority_fee_estimate_count": len(priority_fee_estimates),
+        "priority_fee_cost_model_applied": False,
+        "priority_fee_estimation_note": (
+            "Advisory estimate from getRecentPrioritizationFees using both candidate pool addresses. "
+            "It is not subtracted from reported net profit because actual transaction compute-unit use, "
+            "writable account set, and signature count are not known. Configure/validate these before "
+            "using any fee estimate for a profitability decision."
+        ),
         "unique_pool_count": payload.get("unique_pool_count", len(pools)),
         "coverage_note": payload.get("coverage_note", "Custom pool source adapter."),
         "raydium_cpmm_local_quote_count": sum(
@@ -479,11 +519,21 @@ def main():
     parser.add_argument("--slippage-bps", type=int, default=50)
     parser.add_argument("--request-interval", type=float, default=1.1)
     parser.add_argument("--quote-window-seconds", type=float, default=20)
+    parser.add_argument("--estimate-priority-fees", action="store_true",
+                        help="Fetch advisory priority-fee samples for each candidate pair (not applied to net profit)")
+    parser.add_argument("--priority-fee-compute-units", type=int, default=200_000,
+                        help="Hypothetical CU limit used only for advisory fee estimates (default: 200000)")
+    parser.add_argument("--priority-fee-percentile", type=int, default=75,
+                        help="Nearest-rank percentile for advisory priority-fee samples (default: 75)")
     args = parser.parse_args()
     if args.min_tvl < 0 or args.max_age_minutes <= 0:
         parser.error("--min-tvl must be nonnegative and --max-age-minutes must be positive")
     if not 0 <= args.slippage_bps <= 5000:
         parser.error("--slippage-bps must be between 0 and 5000")
+    if not 1 <= args.priority_fee_compute_units <= 1_400_000:
+        parser.error("--priority-fee-compute-units must be between 1 and 1400000")
+    if not 1 <= args.priority_fee_percentile <= 100:
+        parser.error("--priority-fee-percentile must be between 1 and 100")
     try:
         mapping = parse_dex_map(args.dex_map)
         result = run_auto_scan(
@@ -496,6 +546,9 @@ def main():
             request_interval=args.request_interval,
             quote_window_seconds=args.quote_window_seconds,
             seed_mints=[mint.strip() for mint in args.seed_mints.split(",") if mint.strip()],
+            estimate_priority_fees=args.estimate_priority_fees,
+            priority_fee_compute_units=args.priority_fee_compute_units,
+            priority_fee_percentile=args.priority_fee_percentile,
         )
     except (ValueError, RuntimeError) as exc:
         parser.error(str(exc))
@@ -506,6 +559,9 @@ def main():
     print(f"Unique pools after deduplication: {result['unique_pool_count']}")
     print(f"Pools before token-decimal filter: {result['indexed_pool_count_before_token_decimal_filter']}")
     print(f"Eligible pools after token-decimal filter: {result['eligible_pool_count']}")
+    print("Advisory priority-fee estimation enabled:", result["priority_fee_estimation_enabled"])
+    print("Priority-fee estimate count:", result["priority_fee_estimate_count"])
+    print("Priority-fee estimates applied to net profit:", result["priority_fee_cost_model_applied"])
     print(f"Base-token decimals accepted: {result['min_token_decimals']}-{result['max_token_decimals']}")
     if result["source_counts"]:
         print("Pools received by source:", ", ".join(f"{name}={count}" for name, count in result["source_counts"].items()))
