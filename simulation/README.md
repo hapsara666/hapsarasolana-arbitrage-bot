@@ -40,7 +40,7 @@ Stop it with `Ctrl+C`. The default polling interval is 65 seconds to respect pub
 
 ### Scanner limitations
 - GeckoTerminal is a third-party indexer; its public API is cached (documented as about one minute) and may not show every pool immediately or at all.
-- The endpoint is paginated and this starter scanner reads page 1 only, so it can miss pools during very high launch activity.
+- The scanner now fetches up to five pages per refresh, deduplicates pool addresses, and merges included token/DEX metadata. This improves coverage but still cannot guarantee every pool is indexed.
 - Reported reserve USD and pool age are indexer data, not independently verified on-chain balances.
 - Cross-DEX price spread is only a watchlist signal. It does not account for route-specific swap fees, slippage, liquidity depth at the requested trade size, priority fees, or atomic execution risk.
 - No trade, withdrawal, wallet connection, or Telegram notification is implemented.
@@ -78,7 +78,7 @@ python3 solana_rpc_websocket.py --programs 'Raydium CPMM=PROGRAM_ID,Orca=PROGRAM
 ```
 
 ### Important WebSocket limitations
-- The watcher flags likely pool-creation transactions using log-text hints. The transaction decoder now recognizes PumpSwap `create_pool` instructions and their account positions. Other DEX-specific instruction/account layouts are not decoded. The candidate pipeline still requires an exact pool-address match against the indexer feed.
+- The watcher flags likely pool-creation transactions using log-text hints. The transaction decoder now recognizes PumpSwap `create_pool` instructions and their account positions. Other DEX-specific instruction/account layouts are not decoded. The candidate pipeline still requires an exact pool-address match against the paginated indexer feed; it never infers a pool from token mints alone.
 - A log notification alone does not provide trustworthy pool TVL or pool age. With candidate analysis enabled, the $200 / 0–15 minute filters are applied to matched GeckoTerminal indexer records, not independently verified on-chain vault balances.
 - The watchlist includes pool programs and launch/bonding-curve programs; not every watched program represents a conventional AMM pool. Program IDs and log formats can evolve. Verify IDs against protocol documentation before changing them.
 - WebSocket subscriptions are near-real-time event notifications, not a guarantee that every new pool is captured. Provider retention, commitment level, reconnect gaps, rate limits, and protocol coverage matter.
@@ -196,3 +196,17 @@ included in this vault-balance verification stage. A recognized initialization
 instruction alone is not proof of a live pool or market.
 
 No wallet is connected and no transaction is built, signed, submitted, or withdrawn.
+
+
+## Strict candidate eligibility statuses (updated)
+
+The candidate pipeline distinguishes indexer filtering from actual on-chain verification:
+- `DECODED_NOT_MATCHED`: transaction decoded, but no exact pool-address match was found. Token mints are never used as a substitute.
+- `INDEXER_MATCH_FILTER_FAIL`: exact address matched, but indexed TVL or age did not pass.
+- `ONCHAIN_UNVERIFIED`: indexer filters passed, but supported vault/mint verification, an external USD price, or a valid transaction blockTime is missing.
+- `ONCHAIN_FILTER_FAIL`: vaults and mints were verified and the on-chain balance estimate plus transaction blockTime failed the configured thresholds.
+- `ONCHAIN_FILTER_PASS`: exact pool match, supported vault/mint verification, external indexed prices, and transaction blockTime all passed the configured thresholds.
+
+Only `ONCHAIN_FILTER_PASS` is considered to have passed this verification stage. It is still a paper/simulation candidate, not an executable arbitrage opportunity or profit guarantee. The USD estimate is based on on-chain balances multiplied by third-party indexed prices, not a native price oracle. The age is the transaction blockTime and is not an independent read of the pool's creation slot.
+
+Discovery pagination is capped at five GeckoTerminal pages per refresh to balance broader coverage against public API rate limits. It remains an indexer-based discovery layer; WebSocket event hints and protocol-specific decoders are separate sources and must not be treated as complete coverage.
