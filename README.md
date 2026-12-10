@@ -206,3 +206,32 @@ python auto_cross_dex_scan.py \\
 Unmapped venues are skipped and reported. Pools not paired against the configured quote mint (USDC by default) are skipped. Quote requests are rate-spaced and capped by \`--max-pairs\`.
 
 **Important:** Jupiter restricts quotes by DEX label, not by the exact GeckoTerminal pool address printed in the report. It may quote another pool on that DEX. Quotes are separate and non-atomic; indexed TVL does not guarantee quote depth or fillability. This remains a paper simulator with no wallet, signing, transaction building, or transaction sending.
+
+
+## Multi-source pool discovery (read-only)
+
+`simulation/multi_source_pool_discovery.py` is used by the automatic cross-DEX scanner. It merges independent discovery/indexing sources and deduplicates by pool address:
+
+- **GeckoTerminal:** paginated Solana new-pools feed.
+- **Raydium API v3:** queries pools for token mints discovered by GeckoTerminal or supplied with `--seed-mints`; if there are no seed mints, it falls back to the first liquidity-sorted pool-list page. A usable `openTime` is required for the age filter.
+- **DEX Screener:** queries the documented Solana token-pairs endpoint for token mints discovered by GeckoTerminal/Raydium or supplied with `--seed-mints`. This expands coverage to other DEX venues for known tokens.
+
+Example:
+```bash
+cd simulation
+python auto_cross_dex_scan.py \
+  --amount 100 \
+  --min-tvl 200 \
+  --max-age-minutes 15 \
+  --max-pairs 5 \
+  --dex-map "raydium=Raydium;orca=Orca V2;meteora=Meteora DLMM" \
+  --seed-mints "TOKEN_MINT_1,TOKEN_MINT_2"
+```
+
+Replace the DEX mappings with exact current Jupiter labels from `python cross_dex_arb.py --list-dexes`. DEX IDs/names from the source must be explicitly mapped to the exact Jupiter label; unmapped venues are reported and skipped.
+
+**Coverage limitations:** this is multi-source coverage, not every Solana pool. The documented DEX Screener REST API does not provide a chain-wide new-pool feed; its token-pairs endpoint only expands tokens already discovered or supplied as seeds. Raydium's public API is an indexer and its broad list fallback is liquidity-sorted/paginated, not a complete real-time creation stream. The existing Solana RPC WebSocket watcher remains the event-driven discovery path; log keywords are hints, not proof of pool creation. API outages are isolated and reported per source.
+
+All source liquidity and timestamps remain discovery metadata. Candidates must still pass the existing transaction decoding and on-chain checks; those checks have documented scope limits. Jupiter remains a quote aggregator and is used only for read-only quote comparisons. Jupiter DEX-label restrictions do not guarantee that the quote uses the exact candidate pool address shown in the report.
+
+No wallet, signer, transaction builder, transaction submission, trading, or withdrawal functionality is added. `READ_ONLY=True`, `SIMULATION_ONLY=True`, and `TRANSACTIONS_SENT=False` remain mandatory.
