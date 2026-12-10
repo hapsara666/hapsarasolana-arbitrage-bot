@@ -58,8 +58,14 @@ def build_orca_core_quote_input(
         decoded_snapshot.get("vault_b"), dict
     ):
         raise ValueError("Both vault token accounts must be validated in the same snapshot")
-    if decoded_snapshot["vault_a"].get("amount_raw", 0) <= 0 or decoded_snapshot["vault_b"].get("amount_raw", 0) <= 0:
-        raise ValueError("Both Orca vaults must have positive token balances")
+    for vault_name in ("vault_a", "vault_b"):
+        vault_amount = _uint(
+            decoded_snapshot[vault_name].get("amount_raw"),
+            f"{vault_name}.amount_raw",
+            MAX_U64,
+        )
+        if vault_amount == 0:
+            raise ValueError("Both Orca vaults must have positive token balances")
     for mint_name in ("mint_a", "mint_b"):
         mint = decoded_snapshot.get(mint_name)
         if not isinstance(mint, dict) or mint.get("token_program") != CLASSIC_SPL_TOKEN_PROGRAM_ID:
@@ -165,8 +171,13 @@ def run_orca_core_quote(
         slippage_tolerance_bps, timestamp_unix,
         current_slot=current_slot, max_slot_age=max_slot_age,
     )
-    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
-        raise ValueError("timeout_seconds must be positive")
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ValueError("timeout_seconds must be a finite positive number")
     executable = Path(binary_path) if binary_path is not None else (
         Path(__file__).resolve().parent / "orca_quote_core" / "target" / "release" / "orca_quote_bridge"
     )
