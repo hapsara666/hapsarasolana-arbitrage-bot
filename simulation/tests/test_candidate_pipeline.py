@@ -120,6 +120,21 @@ class CandidatePipelineTests(unittest.TestCase):
 
 
     @patch("candidate_pipeline._rpc")
+    def test_pump_fun_bonding_curve_is_not_misverified_as_pumpswap(self, rpc):
+        pool = SimpleNamespace(
+            address="CURVE", dex="Pump.fun", base_mint="BASE_MINT",
+            quote_mint="QUOTE_MINT", base_price_usd=1.0, quote_price_usd=1.0,
+        )
+        decoded = {"pump_swap_pool_creations": [{
+            "pool_address": "CURVE", "account_count_valid": True,
+            "vault_0": "NOT_A_CURVE_VAULT", "vault_1": "NOT_A_CURVE_VAULT_2",
+        }]}
+        result = _verify_match_onchain(decoded, pool, 200.0, 15.0)
+        self.assertEqual(result["status"], "UNSUPPORTED_POOL_LAYOUT")
+        self.assertEqual(result["venue"], "Pump.fun bonding curve")
+        rpc.assert_not_called()
+
+    @patch("candidate_pipeline._rpc")
     def test_pumpswap_candidate_reads_and_checks_both_vaults(self, rpc):
         def token_account(mint, amount, decimals):
             return {"data": {"program": "spl-token", "parsed": {"type": "account", "info": {
