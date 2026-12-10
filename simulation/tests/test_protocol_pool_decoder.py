@@ -233,3 +233,76 @@ class ProtocolPoolDecoderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from protocol_pool_decoder import (
+    RAYDIUM_AMM_V4_PROGRAM_ID,
+    RAYDIUM_AMM_V4_POOL_SIZE,
+    decode_raydium_amm_v4_pool_account,
+)
+
+
+class RaydiumAmmV4DecoderTests(unittest.TestCase):
+    def make_pool(self):
+        data = bytearray(RAYDIUM_AMM_V4_POOL_SIZE)
+        u64(data, 0, 6)
+        u64(data, 8, 254)
+        u64(data, 32, 9)
+        u64(data, 40, 6)
+        u64(data, 128, 5)
+        u64(data, 136, 10_000)
+        u64(data, 144, 25)
+        u64(data, 152, 10_000)
+        u64(data, 160, 12)
+        u64(data, 168, 100)
+        u64(data, 176, 25)
+        u64(data, 184, 10_000)
+        u64(data, 192, 100)
+        u64(data, 200, 200)
+        u64(data, 224, 123456)
+        put(data, 336, key(3))
+        put(data, 368, key(4))
+        put(data, 400, key(5))
+        put(data, 432, key(6))
+        return data
+
+    def test_decodes_raydium_amm_v4_layout_and_fee_units(self):
+        result = decode_raydium_amm_v4_pool_account(
+            rpc_account(RAYDIUM_AMM_V4_PROGRAM_ID, self.make_pool()), "AMM_POOL"
+        )
+        self.assertEqual(result["pool_address"], "AMM_POOL")
+        self.assertEqual(result["status"], 6)
+        self.assertEqual(result["nonce"], 254)
+        self.assertEqual(result["swap_fee_numerator"], 25)
+        self.assertEqual(result["swap_fee_denominator"], 10_000)
+        self.assertEqual(result["pnl_numerator"], 12)
+        self.assertEqual(result["pnl_denominator"], 100)
+        self.assertEqual(result["coin_need_take_pnl_raw"], 100)
+        self.assertTrue(result["swap_enabled_by_status"])
+        self.assertFalse(result["quote_eligible_from_state_alone"])
+
+    def test_status_is_enum_not_bitmask(self):
+        data = self.make_pool()
+        u64(data, 0, 3)
+        result = decode_raydium_amm_v4_pool_account(
+            rpc_account(RAYDIUM_AMM_V4_PROGRAM_ID, data)
+        )
+        self.assertFalse(result["swap_enabled_by_status"])
+
+    def test_rejects_unknown_status_and_invalid_fee(self):
+        data = self.make_pool()
+        u64(data, 0, 8)
+        with self.assertRaisesRegex(ValueError, "0..7"):
+            decode_raydium_amm_v4_pool_account(rpc_account(RAYDIUM_AMM_V4_PROGRAM_ID, data))
+        data = self.make_pool()
+        u64(data, 184, 0)
+        with self.assertRaisesRegex(ValueError, "swap fee fraction"):
+            decode_raydium_amm_v4_pool_account(rpc_account(RAYDIUM_AMM_V4_PROGRAM_ID, data))
+
+    def test_rejects_wrong_program_and_state_size(self):
+        with self.assertRaisesRegex(ValueError, "owner"):
+            decode_raydium_amm_v4_pool_account(rpc_account("WRONG_PROGRAM", self.make_pool()))
+        with self.assertRaisesRegex(ValueError, "752 bytes"):
+            decode_raydium_amm_v4_pool_account(
+                rpc_account(RAYDIUM_AMM_V4_PROGRAM_ID, bytearray(751))
+            )
