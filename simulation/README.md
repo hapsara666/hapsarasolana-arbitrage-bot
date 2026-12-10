@@ -283,7 +283,15 @@ Important limitations:
   compute-budget behavior, account contention, transfer hooks, Token-2022
   extensions, dynamic fees, or execution-time state changes.
 
-The new unit tests cover fee arithmetic, both mint directions, stale/future
-snapshot rejection, unsupported curve rejection, exact two-pool routing,
-and the read-only/simulation-only flags. The GitHub integration cannot execute
-the test suite; run the command above locally and inspect the actual result.
+The `snapshot_from_verified_vaults()` helper accepts only successful
+`ONCHAIN_VAULTS_VERIFIED` or `ONCHAIN_VAULTS_VERIFIED_PRICE_UNAVAILABLE`
+results from `onchain_pool_verifier.py`. It maps vault balances by mint
+address, so the caller does not need to rely on RPC response ordering. The
+explicit pool fee and context slot must still come from trusted, protocol-aware
+metadata; this helper does not infer them.
+
+The new unit tests cover fee arithmetic and conservative rounding, both mint
+directions, verified-vault snapshot construction, stale/future snapshot
+rejection, unsupported curve rejection, exact two-pool routing, and the
+read-only/simulation-only flags. The GitHub integration cannot execute the
+test suite; run the command above locally and inspect the actual result.
