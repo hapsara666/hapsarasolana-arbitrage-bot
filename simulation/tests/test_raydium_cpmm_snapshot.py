@@ -192,6 +192,14 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Token-2022"):
             to_raydium_cpmm_quote_snapshot(result)
 
+    def test_quote_requires_current_slot_for_freshness_validation(self):
+        result = build_raydium_cpmm_snapshot(
+            self.fake_fetch(list(self.accounts)), self.pool_address,
+            current_unix_timestamp=9999999999,
+        )
+        self.assertFalse(result["quote_eligible"])
+        self.assertIn("current_slot", result["quote_block_reason"])
+
     def test_pool_before_open_time_is_not_quote_eligible(self):
         result = build_raydium_cpmm_snapshot(
             self.fake_fetch(list(self.accounts)), self.pool_address,
