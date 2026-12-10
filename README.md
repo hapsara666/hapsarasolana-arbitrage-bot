@@ -232,6 +232,13 @@ Replace the DEX mappings with exact current Jupiter labels from `python cross_de
 
 **Coverage limitations:** this is multi-source coverage, not every Solana pool. The documented DEX Screener REST API does not provide a chain-wide new-pool feed; its token-pairs endpoint only expands tokens already discovered or supplied as seeds. Raydium's public API is an indexer and its broad list fallback is liquidity-sorted/paginated, not a complete real-time creation stream. The existing Solana RPC WebSocket watcher remains the event-driven discovery path; log keywords are hints, not proof of pool creation. API outages are isolated and reported per source.
 
+The automatic scanner also prints diagnostic counters for each source (queries,
+records returned, quote-mint matches, missing timestamps/liquidity/addresses,
+and accepted pools), the TVL/age filter rejection totals, pool counts by DEX ID
+and quote mint, and base mints shared across mapped venues. These diagnostics
+help distinguish API coverage problems from quote-mint, timestamp, mapping, or
+cross-DEX matching problems; they do not imply complete market coverage.
+
 All source liquidity and timestamps remain discovery metadata. The multi-source quote scanner currently applies indexer TVL/age filters; it does not automatically run the separate transaction-decoder/on-chain-verifier pipeline for every discovered pool. The existing WebSocket candidate pipeline performs exact-address matching and limited vault/mint checks only for supported decoder cases, with documented scope limits. Jupiter remains a quote aggregator and is used only for read-only quote comparisons. Jupiter DEX-label restrictions do not guarantee that the quote uses the exact candidate pool address shown in the report.
 
 No wallet, signer, transaction builder, transaction submission, trading, or withdrawal functionality is added. `READ_ONLY=True`, `SIMULATION_ONLY=True`, and `TRANSACTIONS_SENT=False` remain mandatory.
