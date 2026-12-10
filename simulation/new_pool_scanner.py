@@ -17,7 +17,8 @@ from urllib.request import Request, urlopen
 
 API_BASE_URL = "https://api.geckoterminal.com/api/v2/networks/solana/new_pools"
 INCLUDE_RESOURCES = "base_token,quote_token,dex"
-MAX_NEW_POOL_PAGES = 5
+MAX_NEW_POOL_PAGES = 10
+PAGE_REQUEST_INTERVAL_SECONDS = 6.1  # Keep the public endpoint near/below its ~10 calls/minute limit.
 API_HEADERS = {
     "Accept": "application/json;version=20230302",
     "User-Agent": "solana-arbitrage-simulation-scanner/1.0",
@@ -196,7 +197,8 @@ def indicative_spreads(pools: list[DiscoveredPool]) -> list[dict[str, Any]]:
     return sorted(signals, key=lambda item: item["indicative_spread_pct"], reverse=True)
 
 
-def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES) -> dict[str, Any]:
+def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES,
+                    request_interval: float = PAGE_REQUEST_INTERVAL_SECONDS) -> dict[str, Any]:
     """Fetch several pages, deduplicate pool resources, and merge included token/DEX records.
 
     The public feed is still an indexer, not a complete chain-wide discovery source.
@@ -204,10 +206,14 @@ def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES) -> d
     """
     if not isinstance(max_pages, int) or not 1 <= max_pages <= 20:
         raise ValueError("max_pages must be between 1 and 20")
+    if request_interval < 6.0:
+        raise ValueError("request_interval must be at least 6 seconds for the public GeckoTerminal rate limit")
     resources_by_id: dict[str, dict[str, Any]] = {}
     included_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     meta = {}
     for page in range(1, max_pages + 1):
+        if page > 1 and request_interval:
+            time.sleep(request_interval)
         url = API_BASE_URL + "?" + urlencode({
             "include": INCLUDE_RESOURCES,
             "page": page,
@@ -242,6 +248,7 @@ def fetch_new_pools(timeout: int = 20, max_pages: int = MAX_NEW_POOL_PAGES) -> d
         "included": list(included_by_key.values()),
         "meta": meta,
         "pages_fetched": page if max_pages else 0,
+        "request_interval_seconds": request_interval,
         "source": "GeckoTerminal paginated new_pools feed",
     }
 
