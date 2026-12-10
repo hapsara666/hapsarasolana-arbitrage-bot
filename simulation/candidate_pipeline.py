@@ -35,12 +35,20 @@ def _rpc(method: str, params: list, timeout: int = 20):
     return result
 
 
-def get_decoded_transaction(signature: str):
-    response = _rpc("getTransaction", [signature, {
+def get_decoded_transaction(signature: str, attempts: int = 3):
+    params = [signature, {
         "encoding": "jsonParsed", "commitment": "confirmed",
         "maxSupportedTransactionVersion": 0
-    }])
-    return decode_transaction(response)
+    }]
+    last_error = None
+    for attempt in range(attempts):
+        response = _rpc("getTransaction", params)
+        if response.get("result") is not None:
+            return decode_transaction(response)
+        last_error = "Transaction not available at confirmed commitment yet"
+        if attempt + 1 < attempts:
+            time.sleep(0.8 * (attempt + 1))
+    raise RuntimeError(last_error or "Transaction unavailable")
 
 
 def _recent_pool_payload():
