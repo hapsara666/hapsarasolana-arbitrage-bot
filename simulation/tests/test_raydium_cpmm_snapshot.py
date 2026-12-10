@@ -45,6 +45,13 @@ def rpc_account(owner, raw):
     return {"owner": owner, "data": [base64.b64encode(raw).decode(), "base64"]}
 
 
+def mint_account(decimals):
+    raw = bytearray(82)
+    raw[44] = decimals
+    raw[45] = 1
+    return rpc_account(SPL_TOKEN_PROGRAM_ID, raw)
+
+
 def token_account(mint, authority, amount):
     raw = bytearray(165)
     put(raw, 0, mint)
