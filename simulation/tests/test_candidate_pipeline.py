@@ -2,7 +2,8 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
-from candidate_pipeline import analyze_candidate, get_decoded_transaction, print_report
+from candidate_pipeline import analyze_candidate, get_decoded_transaction, print_report, _verify_match_onchain
+from types import SimpleNamespace
 
 class CandidatePipelineTests(unittest.TestCase):
     @patch("candidate_pipeline._recent_pool_payload")
@@ -116,5 +117,31 @@ class CandidatePipelineTests(unittest.TestCase):
         self.assertIn("PHOENIX INITIALIZE MARKET: INSTRUCTION_CANDIDATE", output.getvalue())
         self.assertIn("OPENBOOK V2 CREATE MARKET: INSTRUCTION_CANDIDATE", output.getvalue())
         self.assertIn("market= PHOENIX_MARKET", output.getvalue())
+
+
+    @patch("candidate_pipeline._rpc")
+    def test_candidate_pipeline_reads_and_checks_both_vaults(self, rpc):
+        def token_account(mint, amount, decimals):
+            return {"data": {"parsed": {"info": {
+                "mint": mint,
+                "tokenAmount": {"amount": str(amount), "decimals": decimals},
+            }}}}
+        rpc.return_value = {"result": {"value": [
+            token_account("MINT_A", 2500000, 6),
+            token_account("USDC", 125000000, 6),
+        ]}}
+        decoded = {"raydium_cpmm_pool_creations": [{
+            "pool_address": "POOL1", "account_count_valid": True,
+            "vault_0": "VAULT_A", "vault_1": "VAULT_B",
+        }]}
+        pool = SimpleNamespace(
+            address="POOL1", base_mint="MINT_A", quote_mint="USDC",
+            base_price_usd=2.0, quote_price_usd=1.0,
+        )
+        result = _verify_match_onchain(decoded, pool, 200.0, 15.0)
+        self.assertEqual(result["status"], "ONCHAIN_VAULTS_VERIFIED")
+        self.assertEqual(result["estimated_tvl_usd"], "130")
+        self.assertEqual(rpc.call_args.args[0], "getMultipleAccounts")
+        self.assertEqual(rpc.call_args.args[1][0], ["VAULT_A", "VAULT_B"])
 
 if __name__=="__main__": unittest.main()
