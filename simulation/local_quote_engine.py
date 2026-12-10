@@ -248,6 +248,14 @@ def _other_mint(pool: ConstantProductPoolSnapshot, mint: str) -> str:
     raise ValueError("Pool does not contain the required WSOL mint")
 
 
+def _decimals_for_mint(pool: ConstantProductPoolSnapshot, mint: str) -> int:
+    if pool.mint_a == mint:
+        return pool.decimals_a
+    if pool.mint_b == mint:
+        return pool.decimals_b
+    raise ValueError("Pool does not contain the requested mint")
+
+
 def simulate_two_pool_cycle(
     pool_a: ConstantProductPoolSnapshot,
     pool_b: ConstantProductPoolSnapshot,
@@ -269,6 +277,10 @@ def simulate_two_pool_cycle(
         raise ValueError("Both pools must contain WSOL and the same non-WSOL mint")
     validate_snapshot(pool_a, current_slot, max_slot_lag)
     validate_snapshot(pool_b, current_slot, max_slot_lag)
+    if _decimals_for_mint(pool_a, WSOL_MINT) != 9 or _decimals_for_mint(pool_b, WSOL_MINT) != 9:
+        raise ValueError("WSOL must use 9 decimals because cycle amounts are expressed in lamports")
+    if _decimals_for_mint(pool_a, base_a) != _decimals_for_mint(pool_b, base_b):
+        raise ValueError("Both pool snapshots must agree on the shared token decimals")
     return [
         _cycle(pool_a, pool_b, amount, current_slot, max_slot_lag, cost),
         _cycle(pool_b, pool_a, amount, current_slot, max_slot_lag, cost),
