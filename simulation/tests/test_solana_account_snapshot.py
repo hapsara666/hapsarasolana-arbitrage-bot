@@ -1,0 +1,82 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from solana_account_snapshot import fetch_account_snapshot
+
+
+class _Response:
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, limit=-1):
+        return self.payload[:limit]
+
+
+class SolanaAccountSnapshotTests(unittest.TestCase):
+    def test_fetches_accounts_at_one_context_slot_and_preserves_missing(self):
+        payload = {"result": {"context": {"slot": 123}, "value": [
+            {"owner": "program", "data": ["AQID", "base64"]}, None
+        ]}}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)) as mocked:
+            result = fetch_account_snapshot(["pool", "vault"], "https://rpc.invalid")
+        self.assertEqual(result["context_slot"], 123)
+        self.assertTrue(result["accounts"][0]["exists"])
+        self.assertFalse(result["accounts"][1]["exists"])
+        sent = json.loads(mocked.call_args.args[0].data)
+        self.assertEqual(sent["method"], "getMultipleAccounts")
+        self.assertEqual(sent["params"][1]["encoding"], "base64")
+
+    def test_rejects_empty_duplicate_or_too_many_addresses(self):
+        for addresses in ([], ["same", "same"], [str(i) for i in range(101)]):
+            with self.subTest(addresses=len(addresses)), self.assertRaises(ValueError):
+                fetch_account_snapshot(addresses, "https://rpc.invalid")
+
+    def test_rejects_invalid_endpoint_and_commitment(self):
+        with self.assertRaises(ValueError):
+            fetch_account_snapshot(["pool"], "file:///tmp/rpc")
+        with self.assertRaises(ValueError):
+            fetch_account_snapshot(["pool"], "https://rpc.invalid", commitment="processed")
+
+    def test_rejects_response_count_mismatch(self):
+        payload = {"result": {"context": {"slot": 123}, "value": []}}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)):
+            with self.assertRaises(ValueError):
+                fetch_account_snapshot(["pool"], "https://rpc.invalid")
+
+    def test_rejects_invalid_context_slot(self):
+        payload = {"result": {"context": {"slot": 0}, "value": [None]}}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)):
+            with self.assertRaises(ValueError):
+                fetch_account_snapshot(["pool"], "https://rpc.invalid")
+
+    def test_rejects_non_base64_account_data(self):
+        payload = {"result": {"context": {"slot": 123}, "value": [
+            {"owner": "program", "data": ["{}", "jsonParsed"]}
+        ]}}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)):
+            with self.assertRaises(ValueError):
+                fetch_account_snapshot(["pool"], "https://rpc.invalid")
+
+    def test_rpc_errors_do_not_echo_endpoint(self):
+        payload = {"error": {"code": -32000, "message": "failed"}}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)):
+            with self.assertRaisesRegex(RuntimeError, "code=-32000"):
+                fetch_account_snapshot(["pool"], "https://rpc.invalid/secret-key")
+
+    def test_marks_result_read_only(self):
+        payload = {"result": {"context": {"slot": 123}, "value": [None]}}
+        with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)):
+            result = fetch_account_snapshot(["pool"], "https://rpc.invalid")
+        self.assertTrue(result["read_only"])
+        self.assertFalse(result["transactions_sent"])
+
+
+if __name__ == "__main__":
+    unittest.main()
