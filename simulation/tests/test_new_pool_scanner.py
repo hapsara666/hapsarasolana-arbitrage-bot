@@ -1,5 +1,6 @@
 import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 from datetime import datetime, timezone
 
@@ -82,6 +83,31 @@ class NewPoolScannerTests(unittest.TestCase):
         self.assertEqual(len(result["included"]), 1)
         self.assertEqual(result["pages_fetched"], 2)
         self.assertEqual(result["request_interval_seconds"], 6.1)
+        mocked_sleep.assert_called_once_with(6.1)
+
+    @patch("new_pool_scanner.time.sleep")
+    @patch("new_pool_scanner.urlopen")
+    def test_fetch_new_pools_keeps_completed_pages_after_rate_limit(self, mocked_urlopen, mocked_sleep):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+        first = {"data": [{"id": "solana_POOL_A", "type": "pool",
+                           "attributes": {"address": "POOL_A"}}], "included": []}
+        mocked_urlopen.side_effect = [
+            Response(first),
+            HTTPError("https://api.geckoterminal.com", 429, "Too Many Requests", {}, None),
+        ]
+        result = fetch_new_pools(max_pages=2)
+        self.assertEqual(len(result["data"]), 1)
+        self.assertEqual(result["data"][0]["attributes"]["address"], "POOL_A")
+        self.assertEqual(result["pages_fetched"], 1)
+        self.assertIn("HTTP 429", result["pagination_warning"])
         mocked_sleep.assert_called_once_with(6.1)
 
     def test_fetch_new_pools_rejects_invalid_page_limit(self):
