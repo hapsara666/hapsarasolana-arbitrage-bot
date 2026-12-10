@@ -332,7 +332,16 @@ def main():
         for name, stats in result["source_diagnostics"].items():
             print(f"  {name}: {stats}")
     if result["filter_diagnostics"]:
-        print("POOL FILTER DIAGNOSTICS:", result["filter_diagnostics"])
+        filter_stats = dict(result["filter_diagnostics"])
+        by_dex = filter_stats.pop("filter_diagnostics_by_dex", {})
+        source_by_dex = filter_stats.pop("source_records_by_dex", {})
+        print("POOL FILTER DIAGNOSTICS:", filter_stats)
+        if source_by_dex:
+            print("SOURCE RECORDS BY DEX ID:", source_by_dex)
+        if by_dex:
+            print("POOL FILTER DIAGNOSTICS BY DEX ID:")
+            for dex_id, stats in by_dex.items():
+                print(f"  {dex_id}: {stats}")
     diag = result["pool_diagnostics"]
     print("Token decimal diagnostics:", {
         "counts": diag["token_decimal_counts"],
