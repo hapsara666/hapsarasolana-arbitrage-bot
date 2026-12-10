@@ -76,6 +76,7 @@ def decode_whirlpool_account(data: bytes) -> dict[str, Any]:
     fee_tier_index = int.from_bytes(fee_tier_seed, "little")
     return {
         "whirlpools_config_bytes_b64": _key(data, 8),
+        "whirlpool_bump": data[40],
         "tick_spacing": tick_spacing,
         "fee_tier_index_seed": fee_tier_index,
         "fee_rate": _u(data, 45, "H"),
@@ -283,6 +284,8 @@ def decode_orca_snapshot(
         mint_accounts.append(decode_classic_spl_mint_account(mint_account))
 
     pool = decode_whirlpool_account(_decode_account_data(accounts[0]))
+    if validate_vaults:
+        _validate_whirlpool_pda(pool_address, pool)
     vault_a_address = _address_from_key_b64(pool["token_vault_a_bytes_b64"])
     vault_b_address = _address_from_key_b64(pool["token_vault_b_bytes_b64"])
     if vault_a_address == vault_b_address or vault_a_address in addresses or vault_b_address in addresses:
@@ -297,6 +300,11 @@ def decode_orca_snapshot(
             raise ValueError("Vault A mint does not match Whirlpool token mint A")
         if vault_b["mint_bytes_b64"] != pool["token_mint_b_bytes_b64"]:
             raise ValueError("Vault B mint does not match Whirlpool token mint B")
+        expected_authority = _key_from_address_bytes(pool_address)
+        if vault_a["token_owner_bytes_b64"] != expected_authority:
+            raise ValueError("Vault A token authority does not match Whirlpool PDA")
+        if vault_b["token_owner_bytes_b64"] != expected_authority:
+            raise ValueError("Vault B token authority does not match Whirlpool PDA")
     if mint_addresses:
         expected_mints = (
             pool["token_mint_a_bytes_b64"],
@@ -357,6 +365,62 @@ def decode_orca_snapshot(
     }
 
 
+def _is_ed25519_curve_point(compressed: bytes) -> bool:
+    """Match Solana's compressed-Edwards-Y on-curve check."""
+    if len(compressed) != 32:
+        return False
+    p = (1 << 255) - 19
+    encoded = int.from_bytes(compressed, "little")
+    sign = encoded >> 255
+    y = encoded & ((1 << 255) - 1)
+    if y >= p:
+        return False
+    d = (-121665 * pow(121666, p - 2, p)) % p
+    y2 = (y * y) % p
+    u = (y2 - 1) % p
+    v = (d * y2 + 1) % p
+    x2 = (u * pow(v, p - 2, p)) % p
+    x = pow(x2, (p + 3) // 8, p)
+    if (x * x) % p != x2:
+        sqrt_m1 = pow(2, (p - 1) // 4, p)
+        x = (x * sqrt_m1) % p
+    if (x * x) % p != x2:
+        return False
+    if x == 0 and sign:
+        return False
+    return True
+
+
+def _create_program_address(seeds: tuple[bytes, ...], program_id: bytes) -> bytes:
+    if len(seeds) > 16 or any(len(seed) > 32 for seed in seeds):
+        raise ValueError("PDA seeds exceed Solana limits")
+    digest = __import__("hashlib").sha256(
+        b"".join(seeds) + program_id + b"ProgramDerivedAddress"
+    ).digest()
+    if _is_ed25519_curve_point(digest):
+        raise ValueError("Derived PDA candidate lies on the ed25519 curve")
+    return digest
+
+
+def _validate_whirlpool_pda(pool_address: str, pool: dict[str, Any]) -> None:
+    """Verify the pool address from Orca's documented Whirlpool seeds and bump."""
+    config = base64.b64decode(pool["whirlpools_config_bytes_b64"], validate=True)
+    mint_a = base64.b64decode(pool["token_mint_a_bytes_b64"], validate=True)
+    mint_b = base64.b64decode(pool["token_mint_b_bytes_b64"], validate=True)
+    fee_tier_seed = int(pool["fee_tier_index_seed"]).to_bytes(2, "little")
+    if any(len(key) != 32 for key in (config, mint_a, mint_b)):
+        raise ValueError("Whirlpool PDA seed contains an invalid public key")
+    program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
+    expected = _create_program_address(
+        (b"whirlpool", config, mint_a, mint_b, fee_tier_seed,
+         bytes((pool["whirlpool_bump"],))),
+        program_id,
+    )
+    actual = _base58_decode_32(pool_address)
+    if actual != expected:
+        raise ValueError("Whirlpool address does not match its canonical PDA seeds and bump")
+
+
 def _address_from_key_b64(value: str) -> str:
     """Convert a base64-encoded 32-byte public key to a base58 address."""
     try:
@@ -373,6 +437,25 @@ def _address_from_key_b64(value: str) -> str:
         encoded = alphabet[remainder] + encoded
     leading_zeroes = len(raw) - len(raw.lstrip(b"\x00"))
     return "1" * leading_zeroes + (encoded or ("" if leading_zeroes else "1"))
+
+
+def _base58_decode_32(address: str) -> bytes:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    if not isinstance(address, str) or not address:
+        raise ValueError("Solana address is required")
+    number = 0
+    for char in address:
+        try:
+            digit = alphabet.index(char)
+        except ValueError:
+            raise ValueError("Invalid base58 Solana address") from None
+        number = number * 58 + digit
+    raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    leading = len(address) - len(address.lstrip("1"))
+    raw = b"\\x00" * leading + raw
+    if len(raw) != 32:
+        raise ValueError("Solana address must decode to exactly 32 bytes")
+    return raw
 
 
 def _key_from_address_bytes(address: str) -> str:
