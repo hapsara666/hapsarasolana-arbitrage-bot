@@ -187,17 +187,17 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
             "On-chain balances multiplied by external indexed token prices meet the configured TVL estimate, "
             "and transaction blockTime meets the age filter. This remains a simulation candidate, not a profit signal."
         )
-    elif verified:
+    elif verified and len(verified) == len(indexer_passed):
         status = "ONCHAIN_FILTER_FAIL"
         message = (
-            "Vault accounts and mint identities were verified, but the on-chain estimated TVL or transaction "
-            "blockTime age did not pass the configured filter."
+            "All indexer-passing matches had verified vault/mint data and transaction blockTime, "
+            "but their on-chain estimated TVL or age did not pass the configured filter."
         )
     else:
         status = "ONCHAIN_UNVERIFIED"
         message = (
-            "Indexer filters passed, but on-chain vault/mint verification or a reliable transaction blockTime "
-            "was unavailable. Do not treat this as an eligible candidate."
+            "At least one indexer-passing match lacks complete on-chain vault/mint verification, an external "
+            "USD price, or a reliable transaction blockTime. Do not treat this as an eligible candidate."
         )
     return {
         "status": status,
