@@ -154,7 +154,7 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
             "status": "DECODED_NOT_MATCHED",
             "signature": signature,
             "decoded": decoded,
-            "message": "Transaction decoded, but no exact pool-address match was found in the current GeckoTerminal new-pools page. Do not infer a pool from token mints alone."
+            "message": "Transaction decoded, but no exact pool-address match was found in the paginated GeckoTerminal new-pools feed. Do not infer a pool from token mints alone."
         }
     matches = []
     for pool in exact:
@@ -167,11 +167,46 @@ def analyze_candidate(signature: str, min_tvl_usd: float = 200.0,
             "indexer_filters_pass": passed,
             "onchain_verification": _verify_match_onchain(decoded, pool, min_tvl_usd, max_age_minutes),
         })
-    passed = [x for x in matches if x["indexer_filters_pass"]]
+    indexer_passed = [x for x in matches if x["indexer_filters_pass"]]
+    verified = [
+        x for x in indexer_passed
+        if (x.get("onchain_verification") or {}).get("status") in (
+            "ONCHAIN_VAULTS_VERIFIED", "ONCHAIN_VAULTS_VERIFIED_PRICE_UNAVAILABLE"
+        )
+    ]
+    onchain_filter_passed = [
+        x for x in verified
+        if (x.get("onchain_verification") or {}).get("combined_filter_pass") is True
+    ]
+    if not indexer_passed:
+        status = "INDEXER_MATCH_FILTER_FAIL"
+        message = "Exact pool address matched, but indexer TVL/age filters failed."
+    elif onchain_filter_passed:
+        status = "ONCHAIN_FILTER_PASS"
+        message = (
+            "Exact pool address matched; supported vault accounts and mint identities were verified. "
+            "On-chain balances multiplied by external indexed token prices meet the configured TVL estimate, "
+            "and transaction blockTime meets the age filter. This remains a simulation candidate, not a profit signal."
+        )
+    elif verified:
+        status = "ONCHAIN_FILTER_FAIL"
+        message = (
+            "Vault accounts and mint identities were verified, but the on-chain estimated TVL or transaction "
+            "blockTime age did not pass the configured filter."
+        )
+    else:
+        status = "ONCHAIN_UNVERIFIED"
+        message = (
+            "Indexer filters passed, but on-chain vault/mint verification or a reliable transaction blockTime "
+            "was unavailable. Do not treat this as an eligible candidate."
+        )
     return {
-        "status": "INDEXER_FILTER_PASS" if passed else "INDEXER_MATCH_FILTER_FAIL",
+        "status": status,
         "signature": signature, "matches": matches, "decoded": decoded,
-        "message": "Exact address matched. Supported vault balances and mints are read from Solana RPC; USD estimates use indexed token prices. Indexer age remains separate when transaction blockTime is unavailable."
+        "indexer_filter_pass_count": len(indexer_passed),
+        "onchain_verified_count": len(verified),
+        "onchain_filter_pass_count": len(onchain_filter_passed),
+        "message": message,
     }
 
 
@@ -194,6 +229,10 @@ def print_report(report: dict) -> None:
               "| estimated_TVL_USD=", onchain.get("estimated_tvl_usd"),
               "| creation_age_minutes=", onchain.get("creation_age_minutes"),
               "| combined_filter_pass=", onchain.get("combined_filter_pass"))
+        if onchain.get("age_source"):
+            print("    Age source:", onchain["age_source"])
+        if onchain.get("message"):
+            print("    Verification note:", onchain["message"])
         if onchain.get("usd_estimate_source"):
             print("    USD source:", onchain["usd_estimate_source"])
         for vault in onchain.get("vaults", []):
