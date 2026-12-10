@@ -13,7 +13,8 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from cross_dex_arb import CostModel, fetch_dex_labels, scan_cross_dex_pair, _to_raw
-from new_pool_scanner import eligible_pools, fetch_new_pools
+from new_pool_scanner import eligible_pools
+from multi_source_pool_discovery import fetch_multi_source_pools
 
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 
@@ -76,8 +77,8 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   max_age_seconds: float = 900, max_pairs: int = 5,
                   slippage_bps: int = 50, request_interval: float = 1.1,
                   quote_window_seconds: float = 20,
-                  pool_fetcher=fetch_new_pools, labels_fetcher=fetch_dex_labels,
-                  quote_scanner=scan_cross_dex_pair):
+                  pool_fetcher=fetch_multi_source_pools, labels_fetcher=fetch_dex_labels,
+                  quote_scanner=scan_cross_dex_pair, seed_mints=None):
     if max_pairs < 1:
         raise ValueError("max_pairs must be at least 1")
     if request_interval < 1.0:
@@ -93,11 +94,18 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
     if invalid:
         raise ValueError("These mappings are not exact current Jupiter DEX labels: " + ", ".join(invalid))
 
-    payload = pool_fetcher()
-    pools = eligible_pools(
-        payload.get("data", []), payload.get("included", []),
-        min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds,
+    payload = pool_fetcher(
+        quote_mint=quote_mint, min_tvl_usd=min_tvl_usd,
+        max_age_seconds=max_age_seconds, seed_mints=seed_mints or [],
     )
+    if isinstance(payload.get("pools"), list):
+        pools = payload["pools"]
+    else:
+        # Backward-compatible custom adapter shape; production defaults to multi-source.
+        pools = eligible_pools(
+            payload.get("data", []), payload.get("included", []),
+            min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds,
+        )
     candidates, unmapped = build_candidate_pairs(pools, quote_mint, dex_map)
     amount_raw = _to_raw(amount, quote_decimals)
     model = CostModel(quote_decimals=quote_decimals)
@@ -132,6 +140,10 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "candidate_pair_count": len(candidates),
         "scanned_pair_count": min(len(candidates), max_pairs),
         "unmapped_dex_ids": unmapped,
+        "source_counts": payload.get("source_counts", {}),
+        "source_errors": payload.get("source_errors", {}),
+        "unique_pool_count": payload.get("unique_pool_count", len(pools)),
+        "coverage_note": payload.get("coverage_note", "Custom pool source adapter."),
         "reports": reports,
         "transactions_sent": False,
         "simulation_only": True,
@@ -156,7 +168,9 @@ def main():
     parser.add_argument("--amount", type=_decimal_arg, default=Decimal("100"))
     parser.add_argument("--quote-decimals", type=int, default=6)
     parser.add_argument("--dex-map", required=True,
-                        help="Explicit GeckoTerminal ID=Jupiter label pairs, separated by semicolons")
+                        help="Explicit DEX ID/name=exact Jupiter label pairs, separated by semicolons")
+    parser.add_argument("--seed-mints", default="",
+                        help="Optional comma-separated Solana token mints to expand via DEX Screener")
     parser.add_argument("--min-tvl", type=float, default=200)
     parser.add_argument("--max-age-minutes", type=float, default=15)
     parser.add_argument("--max-pairs", type=int, default=5)
@@ -177,6 +191,7 @@ def main():
             max_pairs=args.max_pairs, slippage_bps=args.slippage_bps,
             request_interval=args.request_interval,
             quote_window_seconds=args.quote_window_seconds,
+            seed_mints=[mint.strip() for mint in args.seed_mints.split(",") if mint.strip()],
         )
     except (ValueError, RuntimeError) as exc:
         parser.error(str(exc))
@@ -184,6 +199,12 @@ def main():
     print("AUTOMATIC CROSS-DEX QUOTE SCANNER")
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
     print(f"Eligible pools: {result['eligible_pool_count']}")
+    if result["source_counts"]:
+        print("Pools received by source:", ", ".join(f"{name}={count}" for name, count in result["source_counts"].items()))
+    if result["source_errors"]:
+        print("SOURCE WARNINGS (other sources continue):")
+        for name, error in result["source_errors"].items():
+            print(f"  {name}: {error}")
     print(f"Potential cross-DEX token/venue pairs: {result['candidate_pair_count']}")
     print(f"Pairs quoted: {result['scanned_pair_count']} (limit {args.max_pairs})")
     if result["unmapped_dex_ids"]:
@@ -200,6 +221,7 @@ def main():
             print(f"  Net profit estimate: {item['net_profit_quote']} quote tokens "
                   f"(\${item['net_profit_usd_estimate']} USD)")
             print(f"  Net margin: {item['net_margin_bps']} bps | Quote window: {item['quote_window_seconds']}s")
+    print("\nDiscovery coverage:", result["coverage_note"])
     print("\nIMPORTANT: Jupiter routes are restricted to DEX labels, NOT these exact pool addresses.")
     print("Quotes are non-atomic estimates. No wallet, signing, transaction building, or execution.")
 
