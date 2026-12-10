@@ -17,6 +17,8 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
 from cross_dex_arb import CostModel, fetch_dex_labels, scan_cross_dex_pair, _to_raw, WSOL_MINT
+from local_quote_engine import quote_exact_in
+from raydium_cpmm_snapshot import fetch_raydium_cpmm_snapshot, to_raydium_cpmm_quote_snapshot
 from new_pool_scanner import eligible_pools
 from multi_source_pool_discovery import fetch_multi_source_pools
 
@@ -135,7 +137,8 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   pool_fetcher=fetch_multi_source_pools, labels_fetcher=fetch_dex_labels,
                   quote_scanner=scan_cross_dex_pair, seed_mints=None,
                   min_token_decimals: int = 6, max_token_decimals: int = 9,
-                  token_decimals_fetcher=fetch_mint_decimals):
+                  token_decimals_fetcher=fetch_mint_decimals,
+                  raydium_snapshot_fetcher=None):
     if max_pairs < 1:
         raise ValueError("max_pairs must be at least 1")
     if not (0 <= min_token_decimals <= max_token_decimals <= 18):
@@ -264,7 +267,57 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
     amount_raw = _to_raw(amount, quote_decimals)
     model = CostModel(quote_decimals=9)
     reports = []
-    for candidate in candidates[:max_pairs]:
+    selected_candidates = candidates[:max_pairs]
+    # If an RPC endpoint is configured, verify selected Raydium pools with
+    # the protocol-aware CPMM adapter. Tests and callers may inject a fetcher.
+    snapshot_fetcher = raydium_snapshot_fetcher
+    if snapshot_fetcher is None and os.environ.get("SOLANA_RPC_URL"):
+        snapshot_fetcher = fetch_raydium_cpmm_snapshot
+    raydium_local_quotes = {}
+    if snapshot_fetcher is not None:
+        seen_raydium_pools = set()
+        for candidate in selected_candidates:
+            for pool in (candidate["pool_a"], candidate["pool_b"]):
+                dex_id = str(getattr(pool, "dex_id", "") or "").casefold()
+                dex_name = str(getattr(pool, "dex", "") or "").casefold()
+                if dex_id != "raydium" and dex_name != "raydium":
+                    continue
+                if pool.address in seen_raydium_pools:
+                    continue
+                seen_raydium_pools.add(pool.address)
+                try:
+                    verification = snapshot_fetcher(
+                        pool.address,
+                        expected_mints=(pool.base_mint, pool.quote_mint),
+                    )
+                    quote_pool = to_raydium_cpmm_quote_snapshot(verification, dex_id="raydium")
+                    current_slot = verification.get("current_slot")
+                    if not isinstance(current_slot, int) or isinstance(current_slot, bool):
+                        raise ValueError("Raydium adapter did not return a validated current slot")
+                    local_quote = quote_exact_in(
+                        quote_pool, WSOL_MINT, pool.base_mint, amount_raw,
+                        current_slot=current_slot,
+                    )
+                    raydium_local_quotes[pool.address] = {
+                        "status": "RAYDIUM_CPMM_LOCAL_QUOTE_OK",
+                        "verification_status": verification.get("status"),
+                        "context_slot": verification.get("context_slot"),
+                        "current_slot": current_slot,
+                        "local_quote": local_quote,
+                        "pool_address": pool.address,
+                        "simulation_only": True,
+                        "transactions_sent": False,
+                    }
+                except Exception as exc:
+                    raydium_local_quotes[pool.address] = {
+                        "status": "RAYDIUM_CPMM_LOCAL_QUOTE_UNAVAILABLE",
+                        "pool_address": pool.address,
+                        "reason": str(exc),
+                        "simulation_only": True,
+                        "transactions_sent": False,
+                    }
+
+    for candidate in selected_candidates:
         results = quote_scanner(
             quote_mint, candidate["base_mint"], amount_raw,
             candidate["dex_a"], candidate["dex_b"],
@@ -282,6 +335,12 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                 "pool_age_seconds": max(candidate["pool_a"].age_seconds, candidate["pool_b"].age_seconds),
                 "pool_a_sources": payload.get("source_provenance", {}).get(candidate["pool_a"].address, []),
                 "pool_b_sources": payload.get("source_provenance", {}).get(candidate["pool_b"].address, []),
+                "raydium_cpmm_local_quotes": {
+                    address: raydium_local_quotes[address]
+                    for address in (candidate["pool_a"].address, candidate["pool_b"].address)
+                    if address in raydium_local_quotes
+                },
+                "jupiter_quote_pool_specific": False,
             })
         if candidate is not candidates[min(len(candidates), max_pairs) - 1] and request_interval > 0:
             time.sleep(request_interval)
@@ -306,6 +365,16 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "quote_decimals": quote_decimals,
         "unique_pool_count": payload.get("unique_pool_count", len(pools)),
         "coverage_note": payload.get("coverage_note", "Custom pool source adapter."),
+        "raydium_cpmm_local_quote_count": sum(
+            item.get("status") == "RAYDIUM_CPMM_LOCAL_QUOTE_OK"
+            for item in raydium_local_quotes.values()
+        ),
+        "raydium_cpmm_local_quotes": raydium_local_quotes,
+        "raydium_cpmm_integration_note": (
+            "Selected Raydium pools are verified with the protocol-aware CPMM adapter when SOLANA_RPC_URL is configured. "
+            "Local previews are single-pool exact-in quotes; cross-DEX local cycle simulation still requires a verified "
+            "quote snapshot from the other venue. Jupiter routes remain DEX-label restricted, not exact-pool restricted."
+        ),
         "reports": reports,
         "transactions_sent": False,
         "simulation_only": True,
