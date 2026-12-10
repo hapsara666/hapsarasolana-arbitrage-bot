@@ -109,6 +109,34 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
             min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds,
         )
     candidates, unmapped = build_candidate_pairs(pools, quote_mint, dex_map)
+
+    dex_counts: dict[str, int] = {}
+    quote_counts: dict[str, int] = {}
+    base_venues: dict[str, set[str]] = defaultdict(set)
+    base_pool_counts: dict[str, int] = defaultdict(int)
+    mapped_quote_pool_count = 0
+    for pool in pools:
+        dex_key = str(getattr(pool, "dex_id", "") or getattr(pool, "dex", "") or "unknown")
+        dex_counts[dex_key] = dex_counts.get(dex_key, 0) + 1
+        pool_quote = str(getattr(pool, "quote_mint", "") or "unknown")
+        quote_counts[pool_quote] = quote_counts.get(pool_quote, 0) + 1
+        if pool_quote != quote_mint:
+            continue
+        dex_label = dex_map.get(str(getattr(pool, "dex_id", "") or "").casefold()) or dex_map.get(str(getattr(pool, "dex", "") or "").casefold())
+        if dex_label:
+            mapped_quote_pool_count += 1
+            base_venues[pool.base_mint].add(dex_label)
+            base_pool_counts[pool.base_mint] += 1
+    shared_mints = [
+        {"base_mint": mint, "venues": sorted(venues), "pool_count": base_pool_counts[mint]}
+        for mint, venues in sorted(base_venues.items()) if len(venues) > 1
+    ]
+    pool_diagnostics = {
+        "pool_count_by_dex_id": dict(sorted(dex_counts.items(), key=lambda item: (-item[1], item[0].casefold()))),
+        "pool_count_by_quote_mint": dict(sorted(quote_counts.items(), key=lambda item: (-item[1], item[0]))),
+        "mapped_pools_with_requested_quote_mint": mapped_quote_pool_count,
+        "shared_base_mints_across_mapped_dexes": shared_mints,
+    }
     amount_raw = _to_raw(amount, quote_decimals)
     model = CostModel(quote_decimals=quote_decimals)
     reports = []
@@ -146,6 +174,9 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "unmapped_dex_ids": unmapped,
         "source_counts": payload.get("source_counts", {}),
         "source_errors": payload.get("source_errors", {}),
+        "source_diagnostics": payload.get("source_diagnostics", {}),
+        "filter_diagnostics": payload.get("filter_diagnostics", {}),
+        "pool_diagnostics": pool_diagnostics,
         "unique_pool_count": payload.get("unique_pool_count", len(pools)),
         "coverage_note": payload.get("coverage_note", "Custom pool source adapter."),
         "reports": reports,
@@ -210,6 +241,22 @@ def main():
         print("SOURCE WARNINGS (other sources continue):")
         for name, error in result["source_errors"].items():
             print(f"  {name}: {error}")
+    if result["source_diagnostics"]:
+        print("SOURCE DIAGNOSTICS:")
+        for name, stats in result["source_diagnostics"].items():
+            print(f"  {name}: {stats}")
+    if result["filter_diagnostics"]:
+        print("POOL FILTER DIAGNOSTICS:", result["filter_diagnostics"])
+    diag = result["pool_diagnostics"]
+    print("Pools by DEX ID:", diag["pool_count_by_dex_id"])
+    print("Pools by quote mint:", diag["pool_count_by_quote_mint"])
+    print(f"Mapped pools with requested quote mint: {diag['mapped_pools_with_requested_quote_mint']}")
+    if diag["shared_base_mints_across_mapped_dexes"]:
+        print("Shared base mints across mapped DEXes:")
+        for item in diag["shared_base_mints_across_mapped_dexes"][:20]:
+            print(f"  {item['base_mint']}: venues={item['venues']} pools={item['pool_count']}")
+    else:
+        print("Shared base mints across mapped DEXes: none")
     print(f"Potential cross-DEX token/venue pairs: {result['candidate_pair_count']}")
     print(f"Pairs quoted: {result['scanned_pair_count']} (limit {args.max_pairs})")
     if result["unmapped_dex_ids"]:
