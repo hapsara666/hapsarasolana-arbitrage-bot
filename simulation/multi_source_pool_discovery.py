@@ -176,12 +176,8 @@ def fetch_raydium_pools(
     else:
         urls.append(RAYDIUM_POOL_LIST_URL + "?" + urlencode(query_args))
     pools = []
-    for url_index, url in enumerate(urls):
-        if url_index and request_interval:
-            time.sleep(request_interval)
-        payload = _get_json(url, timeout)
-        stats["queries_made"] += 1
-        records = _extract_raydium_records(payload)
+
+    def consume_records(records):
         for item in records:
             stats["records_seen"] += 1
             mint_a, mint_b = item.get("mintA"), item.get("mintB")
@@ -222,6 +218,32 @@ def fetch_raydium_pools(
                 stats["accepted"] += 1
             else:
                 stats["rejected_other"] += 1
+
+    for url_index, url in enumerate(urls):
+        if url_index and request_interval:
+            time.sleep(request_interval)
+        payload = _get_json(url, timeout)
+        stats["queries_made"] += 1
+        consume_records(_extract_raydium_records(payload))
+
+    # The seeded endpoint can return no pools even when Raydium has eligible
+    # WSOL pools. Fall back to the liquidity-sorted list rather than treating
+    # an empty seeded response as proof that Raydium has no pools.
+    if seeds and not pools:
+        if request_interval:
+            time.sleep(request_interval)
+        fallback_url = RAYDIUM_POOL_LIST_URL + "?" + urlencode(query_args)
+        fallback_payload = _get_json(fallback_url, timeout)
+        stats["queries_made"] += 1
+        stats["fallback_used"] = "liquidity_sorted_pool_list"
+        consume_records(_extract_raydium_records(fallback_payload))
+    else:
+        stats["fallback_used"] = None
+
+    if seeds and pools:
+        stats["query_mode"] = "seed_mint_pairs"
+    elif seeds:
+        stats["query_mode"] = "seed_mint_pairs_then_liquidity_fallback"
     return list({pool.address: pool for pool in pools}.values())
 
 
