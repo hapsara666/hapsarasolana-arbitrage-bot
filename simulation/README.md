@@ -400,12 +400,18 @@ config linkage and fee model, pool mint identities, supported token-program
 IDs, mint-account owners/decimals, vault-account owners/mints, initialized
 vault state, positive raw reserves, and matching vault authorities.
 
-**Important safety limit:** the Raydium vault-authority PDA is not yet derived
-and checked against the authority stored in the vault token accounts. The
-adapter consequently returns `RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY_PENDING`
-with `quote_eligible=False`. It deliberately does not return a
-`ConstantProductPoolSnapshot`; these balances must not be passed into the
-local quote engine yet. This is account-state validation, not a tradable quote.
+The adapter also derives the canonical vault/LP-mint authority PDA
+from Raydium's documented seed `vault_and_lp_mint_auth_seed` and CPMM program
+ID, then requires both vault token accounts to store that exact authority.
+A mismatched authority is rejected. The canonical derivation is tested against
+the published Raydium CPMM authority address.
+
+**Remaining safety limit:** PDA validation does not by itself make the pool
+quote-ready. The adapter still does not create a
+`ConstantProductPoolSnapshot` or integrate all reserve/fee accounting with
+`local_quote_engine.py`; it therefore keeps `quote_eligible=False`. Do not
+pass these balances to the local quote engine yet. This is account-state
+validation, not a tradable quote.
 
 Example (run from `simulation/` after setting `SOLANA_RPC_URL` privately):
 
@@ -426,4 +432,4 @@ The initial discovery read and final coherent read are separate RPC requests;
 the final read is the only source of accepted pool/config/vault/mint values.
 No transaction is built, signed, or sent. The adapter is not yet wired into
 the automatic candidate scanner; it can be called directly for a known
-Raydium CPMM pool address while the remaining PDA check is implemented.
+Raydium CPMM pool address while reserve/fee accounting and quote-engine integration remain pending.
