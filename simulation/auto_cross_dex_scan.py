@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import time
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
@@ -44,9 +45,9 @@ def build_candidate_pairs(pools, quote_mint: str, dex_map: dict[str, str]):
     for pool in pools:
         if (pool.quote_mint or "") != quote_mint:
             continue
-        label = dex_map.get(pool.dex_id.casefold())
+        label = dex_map.get(pool.dex_id.casefold()) or dex_map.get(pool.dex.casefold())
         if not label:
-            unmapped.add(pool.dex_id)
+            unmapped.add(f"{pool.dex_id} ({pool.dex})")
             continue
         key = (pool.base_mint, pool.quote_mint)
         groups[key].setdefault(label.casefold(), (label, pool))
@@ -120,6 +121,8 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                 "pool_pair": candidate["pool_a"].pair,
                 "pool_age_seconds": max(candidate["pool_a"].age_seconds, candidate["pool_b"].age_seconds),
             })
+        if candidate is not candidates[min(len(candidates), max_pairs) - 1] and request_interval > 0:
+            time.sleep(request_interval)
     reports.sort(key=lambda item: (
         item.get("status") != "NET_POSITIVE_AFTER_ESTIMATED_COSTS",
         -int(item.get("net_profit_quote_raw", 0)),
