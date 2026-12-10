@@ -77,7 +77,7 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
 
     @patch("multi_source_pool_discovery.fetch_dexscreener_token_pools")
     @patch("multi_source_pool_discovery.fetch_raydium_pools")
-    @patch("new_pool_scanner.fetch_new_pools")
+    @patch("multi_source_pool_discovery.fetch_new_pools")
     def test_source_failure_does_not_discard_other_sources(
         self, mocked_gecko, mocked_raydium, mocked_dex
     ):
