@@ -59,12 +59,11 @@ def validate_snapshot(pool: ConstantProductPoolSnapshot, current_slot: int,
     if pool.decimals_a > 18 or pool.decimals_b > 18:
         raise ValueError("Token decimals must be between 0 and 18")
     _require_int("fee_bps", pool.fee_bps)
+    if pool.fee_bps >= BPS_DENOMINATOR:
+        raise ValueError("fee_bps must be below 10000")
     if (pool.fee_rate_numerator is None) != (pool.fee_rate_denominator is None):
         raise ValueError("Exact fee numerator and denominator must be supplied together")
-    if pool.fee_rate_numerator is None:
-        if pool.fee_bps >= BPS_DENOMINATOR:
-            raise ValueError("fee_bps must be below 10000")
-    else:
+    if pool.fee_rate_numerator is not None:
         _require_int("fee_rate_numerator", pool.fee_rate_numerator)
         _require_int("fee_rate_denominator", pool.fee_rate_denominator, 1)
         if pool.fee_rate_numerator >= pool.fee_rate_denominator:
@@ -143,8 +142,8 @@ def quote_exact_in(pool: ConstantProductPoolSnapshot, input_mint: str,
                    max_slot_lag: int = 150) -> dict[str, Any]:
     """Calculate an integer-only exact-in quote from verified vault reserves.
 
-    Fee is charged on the input side using the explicitly supplied pool fee.
-    Output is rounded down in raw units, avoiding optimistic fractional units.
+    Fee is charged on the input side using either basis points or an exact
+    numerator/denominator rate. Fee rounds up and output rounds down.
     """
     validate_snapshot(pool, current_slot, max_slot_lag)
     amount = _require_int("amount_in_raw", amount_in_raw, 1)
