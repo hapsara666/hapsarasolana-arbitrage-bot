@@ -57,6 +57,21 @@ class SolanaAccountSnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fetch_account_snapshot(["pool"], "https://rpc.invalid", commitment="processed")
 
+
+    def test_rejects_insecure_http_rpc_endpoint(self):
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            fetch_account_snapshot(["pool"], "http://rpc.invalid")
+        with self.assertRaisesRegex(ValueError, "HTTPS"):
+            fetch_current_slot("http://rpc.invalid")
+
+    def test_rejects_non_finite_or_non_positive_rpc_timeouts(self):
+        for timeout in (float("nan"), float("inf"), float("-inf"), 0, -1, True):
+            with self.subTest(timeout=timeout):
+                with self.assertRaisesRegex(ValueError, "finite positive"):
+                    fetch_account_snapshot(["pool"], "https://rpc.invalid", timeout=timeout)
+                with self.assertRaisesRegex(ValueError, "finite positive"):
+                    fetch_current_slot("https://rpc.invalid", timeout=timeout)
+
     def test_rejects_response_count_mismatch(self):
         payload = {"result": {"context": {"slot": 123}, "value": []}}
         with patch("solana_account_snapshot.urlopen", return_value=_Response(payload)):
