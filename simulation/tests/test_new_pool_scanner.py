@@ -1,7 +1,9 @@
+import json
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
-from new_pool_scanner import eligible_pools, indicative_spreads, parse_pool
+from new_pool_scanner import eligible_pools, indicative_spreads, parse_pool, fetch_new_pools
 
 
 NOW = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)
@@ -56,6 +58,32 @@ class NewPoolScannerTests(unittest.TestCase):
     def test_only_supported_dexes_are_kept(self):
         other = pool("POOL_OTHER", "unknown-dex", 900, "2026-12-10T00:00:00Z", 1)
         self.assertIsNone(parse_pool(other, INCLUDED, NOW))
+
+    @patch("new_pool_scanner.urlopen")
+    def test_fetch_new_pools_paginates_and_deduplicates(self, mocked_urlopen):
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps(self.payload).encode("utf-8")
+        first = {"data": [{"id": "solana_POOL_A", "type": "pool", "attributes": {"address": "POOL_A"}}],
+                 "included": [{"id": "raydium", "type": "dex", "attributes": {"name": "Raydium"}}]}
+        second = {"data": [{"id": "solana_POOL_A", "type": "pool", "attributes": {"address": "POOL_A_NEW"}},
+                           {"id": "solana_POOL_B", "type": "pool", "attributes": {"address": "POOL_B"}}],
+                  "included": [{"id": "raydium", "type": "dex", "attributes": {"name": "Raydium"}}]}
+        mocked_urlopen.side_effect = [Response(first), Response(second)]
+        result = fetch_new_pools(max_pages=2)
+        self.assertEqual([item["attributes"]["address"] for item in result["data"]], ["POOL_A", "POOL_A_NEW", "POOL_B"])
+        self.assertEqual(len(result["included"]), 1)
+        self.assertEqual(result["pages_fetched"], 2)
+
+    def test_fetch_new_pools_rejects_invalid_page_limit(self):
+        with self.assertRaises(ValueError):
+            fetch_new_pools(max_pages=0)
 
     def test_spread_is_indicative_and_cross_dex(self):
         found = eligible_pools([self.raydium, self.orca], INCLUDED, NOW)
