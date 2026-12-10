@@ -495,5 +495,54 @@ class TransactionDecoderTests(unittest.TestCase):
         self.assertEqual(item["instruction_scope"], "inner")
         self.assertEqual(item["market_address"], "PHOENIX_INNER2")
 
+    def test_decodes_meteora_dbc_virtual_pool_initializers_from_idl(self):
+        from transaction_decoder import (
+            METEORA_DBC_PROGRAM_ID,
+            METEORA_DBC_INITIALIZE_SPL_DISCRIMINATOR,
+            METEORA_DBC_INITIALIZE_TOKEN2022_DISCRIMINATOR,
+            METEORA_DBC_INITIALIZE_TRANSFER_HOOK_DISCRIMINATOR,
+        )
+        cases = [
+            (METEORA_DBC_INITIALIZE_SPL_DISCRIMINATOR, 16,
+             "initialize_virtual_pool_with_spl_token"),
+            (METEORA_DBC_INITIALIZE_TOKEN2022_DISCRIMINATOR, 14,
+             "initialize_virtual_pool_with_token2022"),
+            (METEORA_DBC_INITIALIZE_TRANSFER_HOOK_DISCRIMINATOR, 15,
+             "initialize_virtual_pool_with_token2022_transfer_hook"),
+        ]
+        for discriminator, count, name in cases:
+            with self.subTest(instruction=name):
+                accounts = [f"DBC{i}" for i in range(count)]
+                payload = {"result": {"transaction": {"signatures": ["dbc-init"],
+                    "message": {"accountKeys": accounts + [METEORA_DBC_PROGRAM_ID],
+                        "instructions": [{"programIdIndex": count, "accounts": list(range(count)),
+                            "data": _base58_encode(discriminator + bytes(64))}]}},
+                    "meta": {"err": None}}}
+                item = decode_transaction(payload)["meteora_dbc_pool_creations"][0]
+                self.assertEqual(item["instruction"], name)
+                self.assertEqual(item["pool_address"], "DBC5")
+                self.assertEqual(item["creator"], "DBC2")
+                self.assertEqual(item["base_mint"], "DBC3")
+                self.assertEqual(item["quote_mint"], "DBC4")
+                self.assertEqual(item["vault_0"], "DBC6")
+                self.assertEqual(item["vault_1"], "DBC7")
+                self.assertEqual(item["status"], "INSTRUCTION_CANDIDATE")
+                self.assertFalse(item["pool_state_verified"])
+
+    def test_marks_meteora_dbc_wrong_account_count_without_positional_fields(self):
+        from transaction_decoder import (
+            METEORA_DBC_PROGRAM_ID, METEORA_DBC_INITIALIZE_TOKEN2022_DISCRIMINATOR
+        )
+        accounts = [f"DBC{i}" for i in range(13)]
+        payload = {"result": {"transaction": {"signatures": ["dbc-short"],
+            "message": {"accountKeys": accounts + [METEORA_DBC_PROGRAM_ID],
+                "instructions": [{"programIdIndex": 13, "accounts": list(range(13)),
+                    "data": _base58_encode(METEORA_DBC_INITIALIZE_TOKEN2022_DISCRIMINATOR + bytes(64))}]}},
+            "meta": {"err": None}}}
+        item = decode_transaction(payload)["meteora_dbc_pool_creations"][0]
+        self.assertEqual(item["status"], "ACCOUNT_COUNT_MISMATCH")
+        self.assertIsNone(item["pool_address"])
+        self.assertIsNone(item["vault_0"])
+
 if __name__ == "__main__":
     unittest.main()
