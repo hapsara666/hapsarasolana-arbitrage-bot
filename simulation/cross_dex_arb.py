@@ -10,7 +10,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_UP
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -140,7 +140,8 @@ class CostModel:
             raise ValueError("quote_decimals must be between 0 and 18")
         total_usd = self.network_fee_usd + self.priority_fee_usd + self.safety_buffer_usd
         raw = (total_usd / self.quote_token_price_usd) * (Decimal(10) ** self.quote_decimals)
-        return int(raw.to_integral_value(rounding=ROUND_DOWN))
+        # Round fee costs up so fractional raw units never understate costs.
+        return int(raw.to_integral_value(rounding=ROUND_UP))
 
 
 def _human(raw: int, decimals: int) -> str:
