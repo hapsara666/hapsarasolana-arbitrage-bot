@@ -155,9 +155,6 @@ class LocalQuoteEngineTests(unittest.TestCase):
 
     def test_fee_rounding_never_overstates_input_to_curve(self):
         snapshot = pool("PoolA", "raydium", fee_bps=1)
-        result = quote_exact_in(snapshot, WSOL_MINT, TOKEN, 1, 101)
-        self.assertEqual(result["input_after_fee_raw"], 0)
-        self.assertEqual(result["pool_fee_raw"], 1)
         with self.assertRaisesRegex(ValueError, "too small after pool fee rounding"):
             quote_exact_in(snapshot, WSOL_MINT, TOKEN, 1, 101)
 
