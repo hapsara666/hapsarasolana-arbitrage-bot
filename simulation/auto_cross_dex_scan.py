@@ -1,6 +1,6 @@
-"""Automatic read-only cross-DEX quote scan over eligible GeckoTerminal pools.
+"""Automatic read-only cross-DEX quote scan over multi-source eligible Solana pools.
 
-GeckoTerminal DEX IDs must be explicitly mapped to exact current Jupiter labels.
+Source DEX IDs/names must be explicitly mapped to exact current Jupiter labels.
 Jupiter quotes are restricted by DEX label, not by the individual pool address.
 No wallet, transaction builder, signer, or transaction submission is used.
 """
@@ -20,13 +20,13 @@ USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 
 
 def parse_dex_map(value: str) -> dict[str, str]:
-    """Parse explicit GeckoTerminal DEX-ID=Jupiter-label pairs separated by semicolons."""
+    """Parse explicit source DEX-ID/name=Jupiter-label pairs separated by semicolons."""
     result = {}
     for entry in value.split(";"):
         if not entry.strip():
             continue
         if "=" not in entry:
-            raise ValueError("Each --dex-map entry must be gecko_dex_id=Exact Jupiter DEX label")
+            raise ValueError("Each --dex-map entry must be source_dex_id_or_name=Exact Jupiter DEX label")
         source, label = (part.strip() for part in entry.split("=", 1))
         if not source or not label:
             raise ValueError("DEX map keys and labels cannot be empty")
@@ -128,6 +128,8 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                 "pool_b_tvl_usd": candidate["pool_b"].tvl_usd,
                 "pool_pair": candidate["pool_a"].pair,
                 "pool_age_seconds": max(candidate["pool_a"].age_seconds, candidate["pool_b"].age_seconds),
+                "pool_a_sources": payload.get("source_provenance", {}).get(candidate["pool_a"].address, []),
+                "pool_b_sources": payload.get("source_provenance", {}).get(candidate["pool_b"].address, []),
             })
         if candidate is not candidates[min(len(candidates), max_pairs) - 1] and request_interval > 0:
             time.sleep(request_interval)
@@ -198,6 +200,7 @@ def main():
 
     print("AUTOMATIC CROSS-DEX QUOTE SCANNER")
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
+    print(f"Unique pools after deduplication: {result['unique_pool_count']}")
     print(f"Eligible pools: {result['eligible_pool_count']}")
     if result["source_counts"]:
         print("Pools received by source:", ", ".join(f"{name}={count}" for name, count in result["source_counts"].items()))
@@ -214,6 +217,7 @@ def main():
     for item in result["reports"]:
         print(f"\n{item['status']} | {item['route']}")
         print(f"  Pool pair: {item['pool_pair']} | {item['pool_a_address']} / {item['pool_b_address']}")
+        print(f"  Sources: {item['pool_a_sources']} / {item['pool_b_sources']}")
         print(f"  Indexed TVL: \${item['pool_a_tvl_usd']:,.2f} / \${item['pool_b_tvl_usd']:,.2f}")
         if item["status"] == "QUOTE_UNAVAILABLE":
             print("  Reason:", item["message"])
