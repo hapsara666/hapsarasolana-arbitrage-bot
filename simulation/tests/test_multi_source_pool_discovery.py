@@ -56,6 +56,28 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
         self.assertIn("mint2=" + USDC, requested_url)
 
     @patch("multi_source_pool_discovery._get_json")
+    def test_raydium_falls_back_to_liquidity_list_when_seed_queries_are_empty(self, mocked_get):
+        mocked_get.side_effect = [
+            {"success": True, "data": {"data": []}},
+            {"success": True, "data": {"data": [{
+                "id": "RAY_FALLBACK",
+                "mintA": {"address": TOKEN, "symbol": "ABC"},
+                "mintB": {"address": USDC, "symbol": "USDC"},
+                "tvl": 1200,
+                "openTime": NOW.timestamp() - 90,
+            }]}},
+        ]
+        stats = {}
+        pools = discovery.fetch_raydium_pools(
+            seed_mints=[TOKEN], now=NOW, request_interval=0, diagnostics=stats
+        )
+        self.assertEqual([pool.address for pool in pools], ["RAY_FALLBACK"])
+        self.assertEqual(stats["queries_made"], 2)
+        self.assertEqual(stats["fallback_used"], "liquidity_sorted_pool_list")
+        self.assertEqual(stats["accepted"], 1)
+        self.assertIn("/pools/info/list?", mocked_get.call_args.args[0])
+
+    @patch("multi_source_pool_discovery._get_json")
     def test_raydium_skips_unknown_age_and_non_quote_pair(self, mocked_get):
         mocked_get.return_value = {
             "success": True,
