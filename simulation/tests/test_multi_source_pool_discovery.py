@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import multi_source_pool_discovery as discovery
 
@@ -52,8 +53,50 @@ class MultiSourceDiscoveryTests(unittest.TestCase):
         )
         requested_url = mocked_get.call_args.args[0]
         self.assertIn("/pools/info/mint?", requested_url)
-        self.assertIn("mint1=TOKEN_MINT", requested_url)
-        self.assertIn("mint2=" + USDC, requested_url)
+        params = parse_qs(urlparse(requested_url).query)
+        self.assertEqual(params["mint1"], [min(TOKEN, USDC)])
+        self.assertEqual(params["mint2"], [max(TOKEN, USDC)])
+
+    def test_seed_selection_round_robins_across_dexes(self):
+        pools = [
+            discovery.DiscoveredPool(
+                dex="Pump.fun", dex_id="pump-fun", address="P1", pair="A/SOL",
+                base_mint="PUMP_A", base_symbol="A", quote_symbol="SOL",
+                tvl_usd=500, age_seconds=30, base_price_usd=None, quote_mint=USDC,
+            ),
+            discovery.DiscoveredPool(
+                dex="Pump.fun", dex_id="pump-fun", address="P2", pair="B/SOL",
+                base_mint="PUMP_B", base_symbol="B", quote_symbol="SOL",
+                tvl_usd=500, age_seconds=40, base_price_usd=None, quote_mint=USDC,
+            ),
+            discovery.DiscoveredPool(
+                dex="Orca", dex_id="orca", address="O1", pair="C/SOL",
+                base_mint="ORCA_C", base_symbol="C", quote_symbol="SOL",
+                tvl_usd=500, age_seconds=50, base_price_usd=None, quote_mint=USDC,
+            ),
+            discovery.DiscoveredPool(
+                dex="Raydium", dex_id="raydium", address="R1", pair="D/SOL",
+                base_mint="RAY_D", base_symbol="D", quote_symbol="SOL",
+                tvl_usd=500, age_seconds=60, base_price_usd=None, quote_mint=USDC,
+            ),
+        ]
+        selected = discovery._select_diverse_seed_mints(
+            pools, quote_mint="WSOL", limit=3
+        )
+        self.assertEqual(selected, ["ORCA_C", "PUMP_A", "RAY_D"])
+
+    def test_seed_selection_prioritizes_explicit_mints_and_deduplicates(self):
+        pools = [
+            discovery.DiscoveredPool(
+                dex="Raydium", dex_id="raydium", address="R1", pair="A/SOL",
+                base_mint="A", base_symbol="A", quote_symbol="SOL",
+                tvl_usd=500, age_seconds=60, base_price_usd=None, quote_mint=USDC,
+            ),
+        ]
+        selected = discovery._select_diverse_seed_mints(
+            pools, ["CUSTOM", "CUSTOM"], quote_mint="WSOL", limit=3
+        )
+        self.assertEqual(selected, ["CUSTOM", "A"])
 
     @patch("multi_source_pool_discovery._get_json")
     def test_raydium_falls_back_to_liquidity_list_when_seed_queries_are_empty(self, mocked_get):
