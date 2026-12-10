@@ -208,11 +208,15 @@ def scan_cross_dex_pair(quote_mint: str, base_mint: str, input_amount: int,
     """Quote both arbitrage directions using DEX-restricted buy and sell legs."""
     if dex_a.casefold() == dex_b.casefold():
         raise ValueError("Choose two different DEX labels")
+    if quote_mint != WSOL_MINT:
+        raise ValueError("SOL-only quote engine requires the wrapped SOL (WSOL) quote mint")
     if input_amount <= 0:
         raise ValueError("input_amount must be positive raw quote-token units")
     if request_interval < 0 or quote_window_seconds < 0:
         raise ValueError("timing values cannot be negative")
     model = cost_model or CostModel()
+    if model.quote_decimals != 9:
+        raise ValueError("WSOL has 9 decimals; CostModel.quote_decimals must be 9")
     results = []
     for index, (buy_dex, sell_dex) in enumerate(((dex_a, dex_b), (dex_b, dex_a))):
         if index and request_interval > 0:
