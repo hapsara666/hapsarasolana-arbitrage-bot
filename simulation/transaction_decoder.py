@@ -38,6 +38,11 @@ METEORA_DLMM_INITIALIZE_CUSTOMIZABLE_DISCRIMINATOR = bytes([46, 39, 41, 135, 111
 METEORA_DLMM_INITIALIZE_CUSTOMIZABLE2_DISCRIMINATOR = bytes([243, 73, 129, 126, 51, 19, 241, 107])
 METEORA_DLMM_INITIALIZE_PAIR_DISCRIMINATOR = bytes([45, 154, 237, 210, 221, 15, 166, 92])
 METEORA_DLMM_INITIALIZE_PAIR2_DISCRIMINATOR = bytes([73, 59, 36, 120, 237, 83, 108, 198])
+METEORA_DBC_PROGRAM_ID = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"
+METEORA_DBC_INITIALIZE_SPL_DISCRIMINATOR = bytes([140, 85, 215, 176, 102, 54, 104, 79])
+METEORA_DBC_INITIALIZE_TOKEN2022_DISCRIMINATOR = bytes([169, 118, 51, 78, 145, 110, 220, 155])
+METEORA_DBC_INITIALIZE_TRANSFER_HOOK_DISCRIMINATOR = bytes([182, 13, 233, 177, 42, 145, 135, 2])
+
 
 PHOENIX_PROGRAM_ID = "PhoeNiXZ8ByJGLkxNfZRnkUfjvmuYqLR89jjFHGqdXY"
 PHOENIX_INITIALIZE_MARKET_TAG = 100
@@ -323,6 +328,58 @@ def _decode_meteora_dlmm_pool_creations(
     return candidates
 
 
+def _decode_meteora_dbc_pool_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    """Recognize Meteora DBC virtual-pool initializers from the published IDL.
+
+    Account positions and discriminators are pinned to the Meteora DBC SDK IDL.
+    These are instruction candidates only; state and reserves are verified later.
+    """
+    layouts = (
+        ("initialize_virtual_pool_with_spl_token",
+         METEORA_DBC_INITIALIZE_SPL_DISCRIMINATOR, 16),
+        ("initialize_virtual_pool_with_token2022",
+         METEORA_DBC_INITIALIZE_TOKEN2022_DISCRIMINATOR, 14),
+        ("initialize_virtual_pool_with_token2022_transfer_hook",
+         METEORA_DBC_INITIALIZE_TRANSFER_HOOK_DISCRIMINATOR, 15),
+    )
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != METEORA_DBC_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or len(data) < 8:
+            continue
+        layout = next((item for item in layouts if data[:8] == item[1]), None)
+        if layout is None:
+            continue
+        name, _, expected_count = layout
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) == expected_count
+        def account_at(index):
+            return accounts[index] if count_valid and len(accounts) > index else None
+        candidates.append({
+            "venue": "Meteora DBC",
+            "instruction": name,
+            "instruction_scope": scope,
+            "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "pool_address": account_at(5),
+            "creator": account_at(2),
+            "base_mint": account_at(3),
+            "quote_mint": account_at(4),
+            "vault_0": account_at(6),
+            "vault_1": account_at(7),
+            "account_count": len(accounts),
+            "expected_account_count": expected_count,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "pool_state_verified": False,
+        })
+    return candidates
+
+
 def _decode_phoenix_market_creations(
     message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
 ) -> list[dict[str, Any]]:
@@ -447,7 +504,8 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
         "raydium_cpmm_pool_creations": _decode_raydium_cpmm_pool_creations(message, meta, raw_account_keys),
         "orca_whirlpool_pool_creations": _decode_orca_whirlpool_pool_creations(message, meta, raw_account_keys),
         "meteora_dlmm_pool_creations": _decode_meteora_dlmm_pool_creations(message, meta, raw_account_keys),
+        "meteora_dbc_pool_creations": _decode_meteora_dbc_pool_creations(message, meta, raw_account_keys),
         "phoenix_market_creations": _decode_phoenix_market_creations(message, meta, raw_account_keys),
         "openbook_v2_market_creations": _decode_openbook_v2_market_creations(message, meta, raw_account_keys),
-        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, Orca Whirlpools, and Meteora DLMM pool initialization plus Phoenix and OpenBook v2 market initialization instruction recognition; market/pool state, TVL, and age not verified",
+        "decoder_scope": "generic metadata plus PumpSwap, Raydium AMM v4/CPMM, Orca Whirlpools, Meteora DLMM and DBC pool initialization plus Phoenix and OpenBook v2 market initialization instruction recognition; market/pool state, TVL, and age not verified",
     }
