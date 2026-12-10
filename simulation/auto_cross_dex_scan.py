@@ -318,6 +318,7 @@ def main():
     print("READ_ONLY=True | SIMULATION_ONLY=True | TRANSACTIONS_SENT=False")
     print(f"Quote mint: {result['quote_mint']} | decimals: {result['quote_decimals']} | unit: SOL")
     print(f"Unique pools after deduplication: {result['unique_pool_count']}")
+    print(f"Pools before token-decimal filter: {result['indexed_pool_count_before_token_decimal_filter']}")
     print(f"Eligible pools after token-decimal filter: {result['eligible_pool_count']}")
     print(f"Base-token decimals accepted: {result['min_token_decimals']}-{result['max_token_decimals']}")
     if result["source_counts"]:
