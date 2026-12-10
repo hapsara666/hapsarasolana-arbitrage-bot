@@ -46,7 +46,7 @@ class NewPoolScannerTests(unittest.TestCase):
 
     def test_filters_tvl_and_age(self):
         low_tvl = pool("POOL_LOW", "meteora", 199.99, "2026-12-10T00:00:00Z", 1)
-        old = pool("POOL_OLD", "raydium", 900, "2026-12-09T23:54:59Z", 1)
+        old = pool("POOL_OLD", "raydium", 900, "2026-12-09T23:44:59Z", 1)
         future = pool("POOL_FUTURE", "orca", 900, "2026-12-10T00:00:10Z", 1)
         result = eligible_pools(
             [self.raydium, self.orca, low_tvl, old, future], INCLUDED, NOW
