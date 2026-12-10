@@ -9,6 +9,7 @@ inspection but never returns a quote-ready pool snapshot.
 from __future__ import annotations
 
 import base64
+import hashlib
 from typing import Any
 
 from protocol_pool_decoder import (
@@ -23,6 +24,65 @@ from solana_account_snapshot import account_from_snapshot, fetch_account_snapsho
 SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
 SUPPORTED_TOKEN_PROGRAMS = {SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID}
+
+RAYDIUM_CPMM_AUTHORITY_SEED = b"vault_and_lp_mint_auth_seed"
+PDA_MARKER = b"ProgramDerivedAddress"
+ED25519_FIELD_P = 2**255 - 19
+ED25519_D = (-121665 * pow(121666, ED25519_FIELD_P - 2, ED25519_FIELD_P)) % ED25519_FIELD_P
+
+
+def _base58_decode(value: str) -> bytes:
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    if not isinstance(value, str) or not value:
+        raise ValueError("A non-empty base58 public key is required")
+    number = 0
+    try:
+        for char in value:
+            number = number * 58 + alphabet.index(char)
+    except ValueError:
+        raise ValueError("Public key contains an invalid base58 character") from None
+    raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    decoded = b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
+    if len(decoded) != 32:
+        raise ValueError("Public key must decode to exactly 32 bytes")
+    return decoded
+
+
+def _is_ed25519_curve_point(compressed: bytes) -> bool:
+    """Return whether bytes canonically decompress to an Edwards25519 point."""
+    if len(compressed) != 32:
+        return False
+    encoded_y = int.from_bytes(compressed, "little")
+    sign = encoded_y >> 255
+    y = encoded_y & ((1 << 255) - 1)
+    if y >= ED25519_FIELD_P:
+        return False
+    y_squared = (y * y) % ED25519_FIELD_P
+    numerator = (y_squared - 1) % ED25519_FIELD_P
+    denominator = (ED25519_D * y_squared + 1) % ED25519_FIELD_P
+    x_squared = numerator * pow(denominator, ED25519_FIELD_P - 2, ED25519_FIELD_P)
+    x_squared %= ED25519_FIELD_P
+    x = pow(x_squared, (ED25519_FIELD_P + 3) // 8, ED25519_FIELD_P)
+    if (x * x - x_squared) % ED25519_FIELD_P:
+        sqrt_minus_one = pow(2, (ED25519_FIELD_P - 1) // 4, ED25519_FIELD_P)
+        x = (x * sqrt_minus_one) % ED25519_FIELD_P
+    if (x * x - x_squared) % ED25519_FIELD_P:
+        return False
+    return not (x == 0 and sign == 1)
+
+
+def derive_raydium_cpmm_authority_pda() -> str:
+    """Derive the canonical Raydium CPMM vault/LP-mint authority PDA."""
+    program_id = _base58_decode(RAYDIUM_CPMM_PROGRAM_ID)
+    for bump in range(255, -1, -1):
+        digest = hashlib.sha256(
+            RAYDIUM_CPMM_AUTHORITY_SEED + bytes([bump]) + program_id + PDA_MARKER
+        ).digest()
+        if not _is_ed25519_curve_point(digest):
+            return _base58_encode(digest)
+    raise ValueError("Unable to derive the canonical Raydium CPMM authority PDA")
+
+
 
 
 def _raw_data(account: dict[str, Any], expected_owner: str, label: str) -> bytes:
@@ -128,6 +188,9 @@ def build_raydium_cpmm_snapshot(
     )
     if vault0["authority"] != vault1["authority"]:
         raise ValueError("Raydium CPMM vault authorities do not match each other")
+    expected_authority = derive_raydium_cpmm_authority_pda()
+    if vault0["authority"] != expected_authority:
+        raise ValueError("Raydium CPMM vault authority does not match the canonical authority PDA")
 
     fee_rate = config_state["trade_fee_rate"]
     scaled_fee = fee_rate * 10_000
@@ -141,7 +204,7 @@ def build_raydium_cpmm_snapshot(
             raise ValueError("Raydium CPMM account snapshot is stale")
 
     return {
-        "status": "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY_PENDING",
+        "status": "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY",
         "pool_address": pool_address,
         "context_slot": slot,
         "commitment": snapshot.get("commitment"),
@@ -150,12 +213,18 @@ def build_raydium_cpmm_snapshot(
         "bundle_validation": bundle,
         "mints": [mint0, mint1],
         "vaults": [vault0, vault1],
+        "authority_pda": {
+            "address": expected_authority,
+            "seed": RAYDIUM_CPMM_AUTHORITY_SEED.decode("ascii"),
+            "verified": True,
+        },
         "reserves_verified": True,
         "fee_bps_exact": fee_bps,
         "quote_eligible": False,
         "quote_block_reason": (
-            "Vault authority PDA derivation and comparison against the Raydium CPMM "
-            "authority are not implemented; do not pass these reserves to the quote engine."
+            "Authority PDA is verified, but this adapter is not yet wired to produce "
+            "a quote-ready ConstantProductPoolSnapshot with fully validated reserve "
+            "and fee accounting; do not pass these reserves to the quote engine."
         ),
         "read_only": True,
         "simulation_only": True,
