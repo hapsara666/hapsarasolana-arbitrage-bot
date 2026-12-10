@@ -1,10 +1,16 @@
-"""Generic, read-only decoder for Solana getTransaction JSON responses.
+"""Read-only Solana transaction decoder with PumpSwap create_pool recognition.
 
-This extracts transaction metadata and account/mint candidates. It does NOT
-interpret venue-specific instruction layouts or prove which account is a pool.
+Recognition is based on the public pump-fun/pump-public-docs IDL. It identifies
+an instruction candidate only; it does not verify resulting account state, TVL,
+or pool age, and never builds, signs, sends, or withdraws transactions.
 """
 from __future__ import annotations
+
 from typing import Any
+
+PUMPSWAP_PROGRAM_ID = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+PUMPSWAP_CREATE_POOL_DISCRIMINATOR = bytes([233, 146, 209, 142, 207, 104, 64, 188])
+PUMPSWAP_CREATE_POOL_ACCOUNT_COUNT = 18
 
 
 def _pubkey(value: Any) -> str:
@@ -13,6 +19,83 @@ def _pubkey(value: Any) -> str:
     if isinstance(value, dict):
         return str(value.get("pubkey") or value.get("address") or "")
     return ""
+
+
+def _decode_base58(value: Any) -> bytes | None:
+    """Decode base58 instruction data returned by Solana JSON RPC."""
+    if not isinstance(value, str) or not value:
+        return None
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    indexes = {char: index for index, char in enumerate(alphabet)}
+    number = 0
+    try:
+        for char in value:
+            number = number * 58 + indexes[char]
+    except KeyError:
+        return None
+    body = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    leading_zeroes = len(value) - len(value.lstrip("1"))
+    return bytes([0]) * leading_zeroes + body
+
+
+def _instruction_program_id(instruction: dict[str, Any], account_keys: list[str]) -> str:
+    direct = _pubkey(instruction.get("programId"))
+    if direct:
+        return direct
+    index = instruction.get("programIdIndex")
+    if isinstance(index, int) and 0 <= index < len(account_keys):
+        return account_keys[index]
+    return ""
+
+
+def _instruction_accounts(instruction: dict[str, Any], account_keys: list[str]) -> list[str]:
+    resolved = []
+    for item in instruction.get("accounts") or []:
+        if isinstance(item, int):
+            resolved.append(account_keys[item] if 0 <= item < len(account_keys) else "")
+        else:
+            resolved.append(_pubkey(item))
+    return resolved
+
+
+def _iter_instructions(message: dict[str, Any], meta: dict[str, Any]):
+    for index, instruction in enumerate(message.get("instructions") or []):
+        yield "outer", index, None, instruction
+    for group in meta.get("innerInstructions") or []:
+        parent_index = group.get("index")
+        for index, instruction in enumerate(group.get("instructions") or []):
+            yield "inner", index, parent_index, instruction
+
+
+def _decode_pumpswap_pool_creations(
+    message: dict[str, Any], meta: dict[str, Any], account_keys: list[str]
+) -> list[dict[str, Any]]:
+    candidates = []
+    for scope, instruction_index, parent_index, instruction in _iter_instructions(message, meta):
+        if _instruction_program_id(instruction, account_keys) != PUMPSWAP_PROGRAM_ID:
+            continue
+        data = _decode_base58(instruction.get("data"))
+        if data is None or data[:8] != PUMPSWAP_CREATE_POOL_DISCRIMINATOR:
+            continue
+        accounts = _instruction_accounts(instruction, account_keys)
+        count_valid = len(accounts) == PUMPSWAP_CREATE_POOL_ACCOUNT_COUNT
+        candidates.append({
+            "venue": "PumpSwap",
+            "instruction": "create_pool",
+            "instruction_scope": scope,
+            "instruction_index": instruction_index,
+            "parent_instruction_index": parent_index,
+            "pool_address": accounts[0] if len(accounts) > 0 else None,
+            "creator": accounts[2] if len(accounts) > 2 else None,
+            "base_mint": accounts[3] if len(accounts) > 3 else None,
+            "quote_mint": accounts[4] if len(accounts) > 4 else None,
+            "account_count": len(accounts),
+            "expected_account_count": PUMPSWAP_CREATE_POOL_ACCOUNT_COUNT,
+            "account_count_valid": count_valid,
+            "status": "INSTRUCTION_CANDIDATE" if count_valid else "ACCOUNT_COUNT_MISMATCH",
+            "pool_state_verified": False,
+        })
+    return candidates
 
 
 def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
@@ -25,32 +108,28 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
     if meta.get("err") is not None:
         raise ValueError("Transaction failed on-chain; not a valid pool creation")
     message = ((tx.get("transaction") or {}).get("message") or {})
-    keys = message.get("accountKeys") or []
-    account_keys = list(dict.fromkeys(k for k in (_pubkey(x) for x in keys) if k))
-    # Versioned transactions may expose loaded addresses separately.
+    # Keep positional indexes intact: compiled instruction account indexes must
+    # be resolved against the original ordered key list, never a deduplicated list.
+    raw_account_keys = [_pubkey(item) for item in (message.get("accountKeys") or [])]
     loaded = meta.get("loadedAddresses") or {}
     for group in ("writable", "readonly"):
-        for key in loaded.get(group) or []:
-            if key and key not in account_keys:
-                account_keys.append(key)
-    instructions = message.get("instructions") or []
-    inner = meta.get("innerInstructions") or []
+        raw_account_keys.extend(_pubkey(item) for item in (loaded.get(group) or []))
+    account_keys = list(dict.fromkeys(key for key in raw_account_keys if key))
+
     program_ids = set()
-    for ix in instructions:
-        pid = ix.get("programId")
-        if pid:
-            program_ids.add(pid)
-        elif isinstance(ix.get("programIdIndex"), int):
-            idx = ix["programIdIndex"]
-            if 0 <= idx < len(account_keys):
-                program_ids.add(account_keys[idx])
+    outer_instructions = message.get("instructions") or []
+    inner_groups = meta.get("innerInstructions") or []
+    for _, _, _, instruction in _iter_instructions(message, meta):
+        program_id = _instruction_program_id(instruction, raw_account_keys)
+        if program_id:
+            program_ids.add(program_id)
+
     token_mints = set()
     for group in ("preTokenBalances", "postTokenBalances"):
         for item in meta.get(group) or []:
             mint = item.get("mint")
             if mint:
                 token_mints.add(mint)
-    logs = meta.get("logMessages") or []
     return {
         "signature": tx.get("transaction", {}).get("signatures", [None])[0],
         "slot": tx.get("slot"),
@@ -58,9 +137,10 @@ def decode_transaction(payload: dict[str, Any]) -> dict[str, Any]:
         "account_keys": account_keys,
         "program_ids": sorted(program_ids),
         "token_mints": sorted(token_mints),
-        "instruction_count": len(instructions),
-        "inner_instruction_count": sum(len(x.get("instructions") or []) for x in inner),
-        "logs": logs,
+        "instruction_count": len(outer_instructions),
+        "inner_instruction_count": sum(len(group.get("instructions") or []) for group in inner_groups),
+        "logs": meta.get("logMessages") or [],
         "meta_err": meta.get("err"),
-        "decoder_scope": "generic account/mint extraction; venue-specific pool layout not decoded",
+        "pump_swap_pool_creations": _decode_pumpswap_pool_creations(message, meta, raw_account_keys),
+        "decoder_scope": "generic metadata plus PumpSwap create_pool instruction recognition; pool state/TVL/age not verified",
     }

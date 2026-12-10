@@ -81,10 +81,17 @@ This mode is still read-only. It calls `getTransaction`; it never requests a wal
 
 ### Decoder and verification limitations
 
-- The generic decoder extracts account keys, token mints, program IDs, slot, block time, and logs. It does NOT decode each DEX's binary instruction/account layout or independently identify a pool account.
+- The decoder extracts generic transaction metadata and recognizes PumpSwap `create_pool` instructions. It does NOT decode other DEX-specific binary instruction/account layouts or independently verify pool state.
 - Candidate verification requires an exact match between a transaction account key and a pool address in the current GeckoTerminal new-pools response. If no exact match is present, the candidate is reported as decoded but not matched. It deliberately does not guess a pool from token mint addresses.
 - A matched pool's TVL and creation age are still third-party indexer values. This version does NOT independently calculate on-chain TVL from vault balances, token decimals, or oracle prices.
 - Phoenix/OpenBook order-book markets may not appear as conventional pools in the GeckoTerminal new-pools feed. They need venue-specific market/orderbook decoders.
 - Pump.fun bonding curves are not identical to conventional AMM pools.
 - Jupiter is an aggregator. A Jupiter quote can help inspect a route, but is not proof of a direct cross-DEX arbitrage opportunity.
 - No automated trading, wallet connection, signing, transaction submission, or withdrawal code exists in this branch.
+
+
+## PumpSwap create_pool instruction recognition
+
+`simulation/transaction_decoder.py` recognizes PumpSwap `create_pool` instructions in outer and inner transaction instructions. It checks the program ID, the public IDL discriminator, and the 18-account layout; it extracts pool (account 0), creator (2), base mint (3), and quote mint (4). It does not classify buy/sell instructions as pool creation.
+
+The candidate pipeline report displays recognized PumpSwap `create_pool` details. This is instruction-level recognition only. Pool account state, vault balances, TVL, and age are not independently verified. See the Pump.fun public IDL: https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump_amm.json.

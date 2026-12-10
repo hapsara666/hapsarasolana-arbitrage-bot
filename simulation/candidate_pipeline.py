@@ -111,3 +111,10 @@ def print_report(report: dict) -> None:
         print("  DECODED:", len(decoded.get("account_keys", [])), "accounts |",
               len(decoded.get("token_mints", [])), "token mints |",
               len(decoded.get("program_ids", [])), "instruction programs")
+        for item in decoded.get("pump_swap_pool_creations", []):
+            print("  PUMPSWAP CREATE_POOL:", item.get("status"),
+                  "| pool=", item.get("pool_address"),
+                  "| creator=", item.get("creator"),
+                  "| base_mint=", item.get("base_mint"),
+                  "| quote_mint=", item.get("quote_mint"),
+                  "| accounts=", item.get("account_count"), "/", item.get("expected_account_count"))

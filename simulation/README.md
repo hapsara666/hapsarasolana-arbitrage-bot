@@ -78,7 +78,7 @@ python3 solana_rpc_websocket.py --programs 'Raydium CPMM=PROGRAM_ID,Orca=PROGRAM
 ```
 
 ### Important WebSocket limitations
-- The watcher flags likely pool-creation transactions using log-text hints. With `--analyze-candidates`, a generic decoder extracts account keys and token mints, then tries an exact pool-address match against the indexer feed. It does **not** decode each DEX's instruction/account layout.
+- The watcher flags likely pool-creation transactions using log-text hints. The transaction decoder now recognizes PumpSwap `create_pool` instructions and their account positions. Other DEX-specific instruction/account layouts are not decoded. The candidate pipeline still requires an exact pool-address match against the indexer feed.
 - A log notification alone does not provide trustworthy pool TVL or pool age. With candidate analysis enabled, the $200 / 0–15 minute filters are applied to matched GeckoTerminal indexer records, not independently verified on-chain vault balances.
 - The watchlist includes pool programs and launch/bonding-curve programs; not every watched program represents a conventional AMM pool. Program IDs and log formats can evolve. Verify IDs against protocol documentation before changing them.
 - WebSocket subscriptions are near-real-time event notifications, not a guarantee that every new pool is captured. Provider retention, commitment level, reconnect gaps, rate limits, and protocol coverage matter.
@@ -100,3 +100,12 @@ python -u solana_rpc_websocket.py --analyze-candidates --min-tvl 200 --max-age-m
 ```
 
 This pipeline is an intermediate verification layer, not a venue-complete on-chain pool decoder. The generic decoder does not infer pool addresses from mints. An exact transaction account-key / indexer pool-address match is required. TVL and age are still indexer-reported, not independently recomputed from on-chain vault balances. Phoenix/OpenBook require order-book-specific decoding. No wallet, signer, transaction builder, swap, or withdrawal is included.
+
+
+## PumpSwap create_pool instruction decoder
+
+The transaction decoder recognizes PumpSwap `create_pool` instructions in outer and inner instructions. It checks the PumpSwap program ID, the public IDL discriminator, and the 18-account layout, then reports pool (account 0), creator (2), base mint (3), and quote mint (4). Buy/sell instructions are not classified as pool creation.
+
+Reference: Pump.fun public PumpSwap IDL: https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump_amm.json
+
+The candidate pipeline report prints recognized PumpSwap `create_pool` instruction details. This is instruction-level recognition only. Output status `INSTRUCTION_CANDIDATE` does not prove the resulting pool account exists or verify vault balances, TVL, or age. The IDL/program can change; re-check it before relying on this decoder. Phoenix/OpenBook and other venue-specific decoders are not included.

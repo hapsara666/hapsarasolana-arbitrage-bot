@@ -1,6 +1,8 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from unittest.mock import patch
-from candidate_pipeline import analyze_candidate, get_decoded_transaction
+from candidate_pipeline import analyze_candidate, get_decoded_transaction, print_report
 
 class CandidatePipelineTests(unittest.TestCase):
     @patch("candidate_pipeline._recent_pool_payload")
@@ -29,5 +31,31 @@ class CandidatePipelineTests(unittest.TestCase):
             get_decoded_transaction("sig", attempts=1)
         params = rpc.call_args.args[1]
         self.assertEqual(params[1]["maxSupportedTransactionVersion"], 1)
+
+
+    def test_report_displays_pumpswap_create_pool_candidate(self):
+        report = {
+            "status": "DECODED_NOT_MATCHED",
+            "message": "No indexer match",
+            "decoded": {
+                "account_keys": ["POOL"],
+                "token_mints": [],
+                "program_ids": [],
+                "pump_swap_pool_creations": [{
+                    "status": "INSTRUCTION_CANDIDATE",
+                    "pool_address": "POOL",
+                    "creator": "CREATOR",
+                    "base_mint": "BASE",
+                    "quote_mint": "QUOTE",
+                    "account_count": 18,
+                    "expected_account_count": 18,
+                }],
+            },
+        }
+        output = StringIO()
+        with redirect_stdout(output):
+            print_report(report)
+        self.assertIn("PUMPSWAP CREATE_POOL: INSTRUCTION_CANDIDATE", output.getvalue())
+        self.assertIn("pool= POOL", output.getvalue())
 
 if __name__=="__main__": unittest.main()
