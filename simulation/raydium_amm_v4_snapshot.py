@@ -1,10 +1,9 @@
-"""Read-only Raydium AMM v4 account snapshot verification.
+"""Read-only Raydium AMM v4 verification and exact-in quote adapter.
 
-This adapter validates LiquidityStateV4, classic SPL mint/vault accounts,
-the shared AMM authority PDA, on-chain fee parameters, and PnL-adjusted
-reserves from one coherent getMultipleAccounts context. It intentionally
-does not enable local quotes until AMM v4 swap fee/PnL rounding has a
-protocol-matched implementation.
+Validates LiquidityStateV4, classic SPL mint/vault accounts, the shared AMM
+authority PDA, on-chain fee parameters, and PnL-adjusted reserves from one
+coherent getMultipleAccounts context. Eligible snapshots can be passed to the
+integer-only SwapBaseIn quote adapter; no instructions are built or sent.
 """
 from __future__ import annotations
 
@@ -249,6 +248,11 @@ def to_raydium_amm_v4_quote_snapshot(
         )
     if verification.get("read_only") is not True or verification.get("transactions_sent") is not False:
         raise ValueError("Raydium AMM v4 quote input must be explicitly read-only")
+    if verification.get("reserves_verified") is not True:
+        raise ValueError("Raydium AMM v4 vault reserves are not verified")
+    authority = verification.get("authority_pda")
+    if not isinstance(authority, dict) or authority.get("verified") is not True:
+        raise ValueError("Raydium AMM v4 authority PDA is not verified")
 
     pool = verification.get("pool_state")
     mints = verification.get("mints")
@@ -261,16 +265,27 @@ def to_raydium_amm_v4_quote_snapshot(
     base_mint, quote_mint = mints[0].get("mint"), mints[1].get("mint")
     if not isinstance(base_mint, str) or not isinstance(quote_mint, str) or base_mint == quote_mint:
         raise ValueError("Raydium AMM v4 verified mint identities are invalid")
+    if mints[0].get("initialized") is not True or mints[1].get("initialized") is not True:
+        raise ValueError("Raydium AMM v4 mint accounts are not verified initialized")
+    if (
+        mints[0].get("decimals") != pool.get("coin_decimals")
+        or mints[1].get("decimals") != pool.get("pc_decimals")
+    ):
+        raise ValueError("Raydium AMM v4 verified mint decimals do not match pool state")
+    if pool.get("swap_enabled_by_status") is not True:
+        raise ValueError("Raydium AMM v4 pool status does not permit swaps")
 
     base_raw, quote_raw = reserves.get("base"), reserves.get("quote")
     if not all(isinstance(value, str) and value.isdigit() for value in (base_raw, quote_raw)):
         raise ValueError("Raydium AMM v4 PnL-adjusted reserves must be integer strings")
+    if any(int(value) > 2**64 - 1 for value in (base_raw, quote_raw)):
+        raise ValueError("Raydium AMM v4 reserves must fit u64")
     fee_num = fee.get("swap_fee_numerator")
     fee_den = fee.get("swap_fee_denominator")
     if (
         not isinstance(fee_num, int) or isinstance(fee_num, bool) or fee_num < 0
         or not isinstance(fee_den, int) or isinstance(fee_den, bool) or fee_den <= 0
-        or fee_num >= fee_den
+        or fee_num >= fee_den or fee_num > 2**64 - 1 or fee_den > 2**64 - 1
     ):
         raise ValueError("Raydium AMM v4 exact swap fee fraction is invalid")
 
