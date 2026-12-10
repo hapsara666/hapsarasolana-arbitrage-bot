@@ -79,6 +79,22 @@ fn run(input: Input) -> Result<serde_json::Value, String> {
         return Err("Input amount must be positive and slippage must be <= 10000 bps".into());
     }
     let pool = input.pool;
+    if pool.tick_spacing == 0 {
+        return Err("Whirlpool tick spacing must be positive".into());
+    }
+    let ticks_per_array = 88_i32 * i32::from(pool.tick_spacing);
+    let current_array_start = pool.tick_current_index.div_euclid(ticks_per_array) * ticks_per_array;
+    let mut starts: Vec<i32> = input.tick_arrays.iter().map(|a| a.start_tick_index).collect();
+    if starts.iter().any(|start| start.rem_euclid(ticks_per_array) != 0) {
+        return Err("Tick-array start index is not aligned to pool tick spacing".into());
+    }
+    if !starts.contains(&current_array_start) {
+        return Err("Tick arrays do not include the current tick array".into());
+    }
+    starts.sort_unstable();
+    if starts.windows(2).any(|pair| pair[1] - pair[0] != ticks_per_array) {
+        return Err("Tick arrays must be unique and contiguous".into());
+    }
     let whirlpool = WhirlpoolFacade {
         fee_tier_index_seed: pool.fee_tier_index_seed.to_le_bytes(),
         tick_spacing: pool.tick_spacing, fee_rate: pool.fee_rate,
@@ -292,6 +308,37 @@ mod tests {
         let mut value = base_input();
         value["tick_arrays"][0]["ticks"][0]["reward_growths_outside"] = serde_json::json!([0, 0]);
         assert!(run_value(value).unwrap_err().contains("three reward growth"));
+    }
+
+    #[test]
+    fn rejects_tick_spacing_zero() {
+        let mut value = base_input();
+        value["pool"]["tick_spacing"] = serde_json::json!(0);
+        assert!(run_value(value).unwrap_err().contains("tick spacing"));
+    }
+
+    #[test]
+    fn rejects_tick_array_missing_current_array() {
+        let mut value = base_input();
+        value["pool"]["tick_current_index"] = serde_json::json!(88);
+        assert!(run_value(value).unwrap_err().contains("current tick array"));
+    }
+
+    #[test]
+    fn rejects_unaligned_tick_array_start() {
+        let mut value = base_input();
+        value["pool"]["tick_spacing"] = serde_json::json!(2);
+        value["tick_arrays"][0]["start_tick_index"] = serde_json::json!(1);
+        assert!(run_value(value).unwrap_err().contains("not aligned"));
+    }
+
+    #[test]
+    fn rejects_noncontiguous_tick_arrays() {
+        let mut value = base_input();
+        let mut second = value["tick_arrays"][0].clone();
+        second["start_tick_index"] = serde_json::json!(176);
+        value["tick_arrays"].as_array_mut().unwrap().push(second);
+        assert!(run_value(value).unwrap_err().contains("contiguous"));
     }
 
     #[test]
