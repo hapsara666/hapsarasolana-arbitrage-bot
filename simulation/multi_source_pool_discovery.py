@@ -134,6 +134,57 @@ def _extract_raydium_records(payload: Any) -> list[dict[str, Any]]:
     raise RuntimeError("Unexpected Raydium pool-list response shape")
 
 
+def _select_diverse_seed_mints(
+    pools: list[DiscoveredPool], explicit_seed_mints: list[str] | None = None,
+    *, quote_mint: str = DEFAULT_QUOTE_MINT,
+    limit: int = MAX_TOKEN_MINTS_PER_SOURCE,
+) -> list[str]:
+    """Keep explicit seeds first, then round-robin discovered mints by source DEX.
+
+    The GeckoTerminal new-pools feed can be dominated by one venue. A simple
+    first-N slice can therefore starve Raydium/Orca/Meteora token expansion.
+    """
+    if limit < 0:
+        raise ValueError("seed limit cannot be negative")
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    def add(mint: str) -> None:
+        mint = str(mint or "").strip()
+        if mint and mint != quote_mint and mint not in seen and len(selected) < limit:
+            seen.add(mint)
+            selected.append(mint)
+
+    for mint in explicit_seed_mints or []:
+        add(mint)
+    if len(selected) >= limit:
+        return selected
+
+    by_dex: dict[str, list[str]] = {}
+    for pool in pools:
+        dex_id = str(pool.dex_id or pool.dex or "unknown").casefold()
+        by_dex.setdefault(dex_id, [])
+        if pool.base_mint and pool.base_mint not in by_dex[dex_id]:
+            by_dex[dex_id].append(pool.base_mint)
+
+    ordered_dexes = sorted(by_dex)
+    offset = 0
+    while len(selected) < limit:
+        added_this_round = False
+        for dex_id in ordered_dexes:
+            mints = by_dex[dex_id]
+            if offset < len(mints):
+                before = len(selected)
+                add(mints[offset])
+                added_this_round = added_this_round or len(selected) > before
+                if len(selected) >= limit:
+                    break
+        if not added_this_round:
+            break
+        offset += 1
+    return selected
+
+
 def fetch_raydium_pools(
     *, quote_mint: str = DEFAULT_QUOTE_MINT, timeout: int = DEFAULT_TIMEOUT_SECONDS,
     now: datetime | None = None, page_size: int = 100,
@@ -170,8 +221,11 @@ def fetch_raydium_pools(
     if seeds:
         for mint in seeds:
             params = dict(query_args)
-            params["mint1"] = mint
-            params["mint2"] = quote_mint
+            # Raydium canonicalizes mint-pair queries; send the pair in
+            # ascending lexical order as required by its API convention.
+            mint1, mint2 = sorted((mint, quote_mint))
+            params["mint1"] = mint1
+            params["mint2"] = mint2
             urls.append(RAYDIUM_POOL_LIST_URL.replace("/pools/info/list", "/pools/info/mint") + "?" + urlencode(params))
     else:
         urls.append(RAYDIUM_POOL_LIST_URL + "?" + urlencode(query_args))
@@ -351,11 +405,13 @@ def fetch_multi_source_pools(
         source_errors["GeckoTerminal"] = str(exc)
         source_diagnostics["GeckoTerminal"] = {"error": str(exc)}
 
-    seeds = list(seed_mints or [])
-    for pool in source_pools.get("GeckoTerminal", []):
-        seeds.append(pool.base_mint)
-    # Bound secondary API calls per scan to keep public endpoints rate-friendly.
-    seeds = list(dict.fromkeys(mint for mint in seeds if mint and mint != quote_mint))[:MAX_TOKEN_MINTS_PER_SOURCE]
+    gecko_pools = source_pools.get("GeckoTerminal", [])
+    # Preserve user-supplied seeds, then distribute discovered seeds across DEXes
+    # so a high-volume venue does not consume the entire secondary-source budget.
+    seeds = _select_diverse_seed_mints(
+        gecko_pools, seed_mints, quote_mint=quote_mint,
+        limit=MAX_TOKEN_MINTS_PER_SOURCE,
+    )
     raydium_stats: dict[str, Any] = {}
     try:
         source_pools["Raydium API"] = fetch_raydium_pools(
@@ -368,10 +424,13 @@ def fetch_multi_source_pools(
         raydium_stats["error"] = str(exc)
     source_diagnostics["Raydium API"] = raydium_stats
 
-    for pool_list in source_pools.values():
-        for pool in pool_list:
-            seeds.append(pool.base_mint)
-    seeds = list(dict.fromkeys(mint for mint in seeds if mint and mint != quote_mint))[:MAX_TOKEN_MINTS_PER_SOURCE]
+    all_discovered_pools = [
+        pool for pool_list in source_pools.values() for pool in pool_list
+    ]
+    seeds = _select_diverse_seed_mints(
+        all_discovered_pools, seed_mints, quote_mint=quote_mint,
+        limit=MAX_TOKEN_MINTS_PER_SOURCE,
+    )
     dexscreener_stats: dict[str, Any] = {}
     try:
         source_pools["DEX Screener"] = fetch_dexscreener_token_pools(
