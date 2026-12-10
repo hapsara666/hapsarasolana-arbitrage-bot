@@ -7,6 +7,7 @@ from raydium_cpmm_snapshot import (
     derive_raydium_cpmm_authority_pda,
     build_raydium_cpmm_snapshot,
     fetch_raydium_cpmm_snapshot,
+    to_raydium_cpmm_quote_snapshot,
 )
 from protocol_pool_decoder import (
     RAYDIUM_CPMM_CONFIG_DISCRIMINATOR,
@@ -62,6 +63,10 @@ def make_pool():
     u8(data, 329, 0)
     u8(data, 331, 6)
     u8(data, 332, 9)
+    u64(data, 341, 100)
+    u64(data, 349, 200)
+    u64(data, 357, 50)
+    u64(data, 365, 25)
     u64(data, 373, 123)
     u8(data, 389, 0)
     u8(data, 390, 0)
@@ -103,15 +108,15 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
         self.vault_0 = _base58_encode(key(3))
         self.vault_1 = _base58_encode(key(4))
         self.mint_0 = _base58_encode(key(5))
-        self.mint_1 = _base58_encode(key(6))
+        self.mint_1 = "So11111111111111111111111111111111111111112"
         authority = b58decode(derive_raydium_cpmm_authority_pda())
         self.accounts = {
             self.pool_address: rpc_account(RAYDIUM_CPMM_PROGRAM_ID, make_pool()),
             self.config_address: rpc_account(RAYDIUM_CPMM_PROGRAM_ID, make_config()),
             self.vault_0: make_vault(key(5), authority, 5000),
-            self.vault_1: make_vault(key(6), authority, 9000),
+            self.vault_1: make_vault(b58decode(self.mint_1), authority, 9000),
             self.mint_0: make_mint(key(5), 6),
-            self.mint_1: make_mint(key(6), 9),
+            self.mint_1: make_mint(b58decode(self.mint_1), 9),
         }
 
     def fake_fetch(self, addresses, rpc_url=None, commitment="confirmed"):
@@ -132,19 +137,52 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
             "GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL",
         )
 
-    def test_verifies_authority_pda_but_keeps_quote_blocked_pending_full_fee_integration(self):
+    def test_builds_fee_adjusted_reserves_and_quote_snapshot(self):
+        pool_data = make_pool()
+        put(pool_data, 200, b58decode(self.mint_1))
+        self.accounts[self.pool_address] = rpc_account(RAYDIUM_CPMM_PROGRAM_ID, pool_data)
         snapshot = self.fake_fetch(list(self.accounts))
         result = build_raydium_cpmm_snapshot(
             snapshot, self.pool_address, current_slot=501,
             expected_mints=(self.mint_0, self.mint_1),
+            current_unix_timestamp=9999999999,
         )
         self.assertEqual(result["status"], "RAYDIUM_CPMM_ACCOUNTS_VERIFIED_AUTHORITY")
         self.assertEqual(result["context_slot"], 500)
         self.assertEqual(result["fee_bps_exact"], 25)
         self.assertEqual(result["vaults"][0]["raw_amount"], "5000")
         self.assertTrue(result["authority_pda"]["verified"])
+        self.assertEqual(result["fee_adjusted_reserves_raw"]["mint_0"], "4850")
+        self.assertEqual(result["fee_adjusted_reserves_raw"]["mint_1"], "8775")
+        self.assertTrue(result["quote_eligible"])
+        quote_pool = to_raydium_cpmm_quote_snapshot(result)
+        self.assertEqual(quote_pool.reserve_a_raw, 4850)
+        self.assertEqual(quote_pool.reserve_b_raw, 8775)
+        self.assertEqual(quote_pool.fee_rate_numerator, 2500)
+        self.assertEqual(quote_pool.fee_rate_denominator, 1_000_000)
+
+    def test_token_2022_pool_is_verified_but_not_quote_eligible(self):
+        token_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+        pool_data = make_pool()
+        put(pool_data, 232, b58decode(token_2022))
+        self.accounts[self.pool_address] = rpc_account(RAYDIUM_CPMM_PROGRAM_ID, pool_data)
+        self.accounts[self.mint_0]["owner"] = token_2022
+        self.accounts[self.vault_0]["owner"] = token_2022
+        result = build_raydium_cpmm_snapshot(
+            self.fake_fetch(list(self.accounts)), self.pool_address
+        )
         self.assertFalse(result["quote_eligible"])
-        self.assertIn("not yet wired", result["quote_block_reason"])
+        self.assertIn("Token-2022", result["quote_block_reason"])
+        with self.assertRaisesRegex(ValueError, "Token-2022"):
+            to_raydium_cpmm_quote_snapshot(result)
+
+    def test_pool_before_open_time_is_not_quote_eligible(self):
+        result = build_raydium_cpmm_snapshot(
+            self.fake_fetch(list(self.accounts)), self.pool_address,
+            current_unix_timestamp=100,
+        )
+        self.assertFalse(result["quote_eligible"])
+        self.assertIn("open_time", result["quote_block_reason"])
 
     def test_rejects_vault_authority_that_is_not_the_canonical_pda(self):
         self.accounts[self.vault_0] = make_vault(key(5), key(77), 5000)
@@ -187,7 +225,7 @@ class RaydiumCpmmSnapshotTests(unittest.TestCase):
             build_raydium_cpmm_snapshot(snapshot, self.pool_address)
 
     def test_rejects_different_vault_authorities(self):
-        self.accounts[self.vault_1] = make_vault(key(6), key(78), 9000)
+        self.accounts[self.vault_1] = make_vault(b58decode(self.mint_1), key(78), 9000)
         snapshot = self.fake_fetch(list(self.accounts))
         with self.assertRaisesRegex(ValueError, "authorities"):
             build_raydium_cpmm_snapshot(snapshot, self.pool_address)
