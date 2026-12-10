@@ -205,6 +205,11 @@ python auto_cross_dex_scan.py \\
 
 Unmapped venues are skipped and reported. Pools not paired against the configured quote mint (USDC by default) are skipped. Quote requests are rate-spaced and capped by \`--max-pairs\`.
 
+The quote asset is configurable. For wrapped SOL-quoted pools, use the WSOL mint,
+\`--quote-decimals 9\`, and provide a current \`--quote-token-price-usd\` so the
+simulator converts its USD-denominated fee estimates into SOL correctly. For
+USDC, the defaults are 6 decimals and USD price 1.
+
 **Important:** Jupiter restricts quotes by DEX label, not by the exact candidate pool address printed in the report. It may quote another pool on that DEX. Quotes are separate and non-atomic; indexed TVL does not guarantee quote depth or fillability. This remains a paper simulator with no wallet, signing, transaction building, or transaction sending.
 
 
