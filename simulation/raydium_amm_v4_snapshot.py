@@ -42,7 +42,7 @@ def _base58_decode(value: str) -> bytes:
     except ValueError:
         raise ValueError("Public key contains an invalid base58 character") from None
     raw = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
-    decoded = b"\\x00" * (len(value) - len(value.lstrip("1"))) + raw
+    decoded = b"\x00" * (len(value) - len(value.lstrip("1"))) + raw
     if len(decoded) != 32:
         raise ValueError("Public key must decode to exactly 32 bytes")
     return decoded
