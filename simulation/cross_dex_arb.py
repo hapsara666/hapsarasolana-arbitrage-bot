@@ -243,6 +243,120 @@ def scan_cross_dex_pair(quote_mint: str, base_mint: str, input_amount: int,
 
 
 
+
+def quote_multi_hop_cycle(quote_mint: str, input_amount: int, legs: list[dict],
+                          slippage_bps: int = 50,
+                          cost_model: CostModel | None = None,
+                          quote_fetcher=fetch_dex_quote,
+                          sleep_fn=time.sleep,
+                          request_interval: float = 1.1,
+                          quote_window_seconds: float = 20.0) -> dict:
+    """Conservatively quote a closed 3+ leg token cycle, one DEX per leg.
+
+    Each subsequent leg is sized from the prior leg's slippage-adjusted minimum
+    output. These are independent quotes, not an atomic multi-swap execution.
+    """
+    if quote_mint != WSOL_MINT:
+        raise ValueError("SOL-only multi-hop engine requires the wrapped SOL quote mint")
+    if not isinstance(input_amount, int) or isinstance(input_amount, bool) or input_amount <= 0:
+        raise ValueError("input_amount must be a positive integer in raw WSOL units")
+    if not isinstance(legs, list) or len(legs) < 3:
+        raise ValueError("A multi-hop cycle requires at least three swap legs")
+    if not 0 <= slippage_bps <= 5000:
+        raise ValueError("slippage_bps must be between 0 and 5000")
+    if request_interval < 0 or quote_window_seconds < 0:
+        raise ValueError("timing values cannot be negative")
+    model = cost_model or CostModel()
+    if model.quote_decimals != 9:
+        raise ValueError("WSOL has 9 decimals; CostModel.quote_decimals must be 9")
+
+    normalized = []
+    for index, leg in enumerate(legs):
+        if not isinstance(leg, dict):
+            raise ValueError("Each leg must be an object")
+        input_mint, output_mint, dex = (
+            leg.get("input_mint"), leg.get("output_mint"), leg.get("dex")
+        )
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (input_mint, output_mint, dex)):
+            raise ValueError(f"Leg {index + 1} requires input_mint, output_mint, and dex")
+        if input_mint == output_mint:
+            raise ValueError(f"Leg {index + 1} must swap between distinct mints")
+        if normalized and normalized[-1]["output_mint"] != input_mint:
+            raise ValueError(f"Leg {index + 1} does not continue the preceding token path")
+        normalized.append({
+            "input_mint": input_mint,
+            "output_mint": output_mint,
+            "dex": dex.strip(),
+        })
+
+    if normalized[0]["input_mint"] != quote_mint or normalized[-1]["output_mint"] != quote_mint:
+        raise ValueError("Cycle must start and finish with the WSOL quote mint")
+    tokens = [normalized[0]["input_mint"]] + [leg["output_mint"] for leg in normalized]
+    if tokens[-1] != tokens[0] or len(set(tokens[:-1])) != len(tokens) - 1:
+        raise ValueError("Cycle must not repeat intermediate token mints")
+    if len({leg["dex"].casefold() for leg in normalized}) < 2:
+        raise ValueError("Cycle must span at least two distinct DEX labels")
+
+    started = time.monotonic()
+    current_amount = input_amount
+    quoted_legs = []
+    try:
+        for index, leg in enumerate(normalized):
+            if index and request_interval > 0:
+                sleep_fn(request_interval)
+            raw_quote = quote_fetcher(
+                leg["input_mint"], leg["output_mint"], current_amount,
+                leg["dex"], slippage_bps,
+            )
+            checked = _validate_quote(
+                raw_quote, leg["input_mint"], leg["output_mint"],
+                current_amount, leg["dex"],
+            )
+            quoted_legs.append({
+                "leg_number": index + 1,
+                "input_mint": leg["input_mint"],
+                "output_mint": leg["output_mint"],
+                **checked,
+            })
+            current_amount = checked["minimum_output"]
+            elapsed = time.monotonic() - started
+            if quote_window_seconds > 0 and elapsed > quote_window_seconds:
+                raise RuntimeError(
+                    f"Quote window expired ({elapsed:.2f}s > {quote_window_seconds:.2f}s); refresh the full cycle"
+                )
+    except (RuntimeError, ValueError, KeyError) as exc:
+        return {
+            "status": "QUOTE_UNAVAILABLE",
+            "message": str(exc),
+            "legs": quoted_legs,
+            "simulation_only": True,
+            "transactions_sent": False,
+        }
+
+    cost_raw = model.total_quote_raw()
+    gross_raw = current_amount - input_amount
+    net_raw = gross_raw - cost_raw
+    margin_bps = Decimal(net_raw) * Decimal(10000) / Decimal(input_amount)
+    return {
+        "status": "NET_POSITIVE_AFTER_ESTIMATED_COSTS" if net_raw > 0 else "NO_NET_EDGE",
+        "route": " -> ".join(tokens),
+        "dex_sequence": [leg["dex"] for leg in normalized],
+        "input_quote_raw": input_amount,
+        "final_quote_min_raw": current_amount,
+        "gross_profit_quote_raw": gross_raw,
+        "estimated_cost_quote_raw": cost_raw,
+        "net_profit_quote_raw": net_raw,
+        "net_profit_quote": _human(net_raw, model.quote_decimals),
+        "net_margin_bps": str(margin_bps.quantize(Decimal("0.01"))),
+        "quote_window_seconds": round(time.monotonic() - started, 3),
+        "legs": quoted_legs,
+        "simulation_only": True,
+        "transactions_sent": False,
+        "atomic_execution_guaranteed": False,
+    }
+
+
 def optimize_input_sizes(min_input_amount: int, max_input_amount: int, steps: int, evaluator):
     """Evaluate a bounded, evenly spaced input-size grid; this is not a global optimizer."""
     if not isinstance(min_input_amount, int) or isinstance(min_input_amount, bool) or min_input_amount <= 0:
