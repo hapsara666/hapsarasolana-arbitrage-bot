@@ -8,6 +8,7 @@ from cross_dex_arb import (
     fetch_dex_quote,
     scan_cross_dex_pair,
     optimize_input_sizes,
+    quote_multi_hop_cycle,
     WSOL_MINT,
 )
 
@@ -134,6 +135,90 @@ class CrossDexArbitrageTests(unittest.TestCase):
         result = optimize_input_sizes(100, 101, 5, lambda amount: [])
         self.assertEqual(result["tested_input_amounts_raw"], [100, 101])
         self.assertEqual(len(result["samples"]), 2)
+
+    def test_multi_hop_cycle_uses_each_prior_leg_minimum_output(self):
+        calls = []
+        responses = [
+            quote(WSOL_MINT, "TOKEN_A", 1_000_000_000, 2_000_000_000, 1_900_000_000, "Raydium"),
+            quote("TOKEN_A", "TOKEN_B", 1_900_000_000, 3_000_000_000, 2_800_000_000, "Orca V2"),
+            quote("TOKEN_B", WSOL_MINT, 2_800_000_000, 1_100_000_000, 1_050_000_000, "Raydium"),
+        ]
+
+        def fake_fetch(input_mint, output_mint, amount, dex_label, slippage_bps):
+            calls.append((input_mint, output_mint, amount, dex_label, slippage_bps))
+            return responses.pop(0)
+
+        legs = [
+            {"input_mint": WSOL_MINT, "output_mint": "TOKEN_A", "dex": "Raydium"},
+            {"input_mint": "TOKEN_A", "output_mint": "TOKEN_B", "dex": "Orca V2"},
+            {"input_mint": "TOKEN_B", "output_mint": WSOL_MINT, "dex": "Raydium"},
+        ]
+        result = quote_multi_hop_cycle(
+            WSOL_MINT, 1_000_000_000, legs, quote_fetcher=fake_fetch,
+            sleep_fn=lambda _: None, request_interval=0, quote_window_seconds=100,
+        )
+        self.assertEqual([call[2] for call in calls],
+                         [1_000_000_000, 1_900_000_000, 2_800_000_000])
+        self.assertEqual(result["status"], "NET_POSITIVE_AFTER_ESTIMATED_COSTS")
+        self.assertEqual(result["final_quote_min_raw"], 1_050_000_000)
+        self.assertEqual(result["estimated_cost_quote_raw"], 50_000)
+        self.assertEqual(result["net_profit_quote_raw"], 49_950_000)
+        self.assertEqual(len(result["legs"]), 3)
+        self.assertFalse(result["atomic_execution_guaranteed"])
+        self.assertFalse(result["transactions_sent"])
+
+    def test_multi_hop_cycle_rejects_disconnected_or_repeated_token_paths(self):
+        disconnected = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "B", "output_mint": "C", "dex": "Orca"},
+            {"input_mint": "C", "output_mint": WSOL_MINT, "dex": "Raydium"},
+        ]
+        repeated = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Orca"},
+            {"input_mint": "B", "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": WSOL_MINT, "dex": "Orca"},
+        ]
+        for legs in (disconnected, repeated):
+            with self.subTest(legs=legs):
+                with self.assertRaises(ValueError):
+                    quote_multi_hop_cycle(WSOL_MINT, 100, legs, quote_fetcher=lambda *a: {})
+
+    def test_multi_hop_cycle_requires_three_legs_and_two_venues(self):
+        two_legs = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": WSOL_MINT, "dex": "Orca"},
+        ]
+        one_venue = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Raydium"},
+            {"input_mint": "B", "output_mint": WSOL_MINT, "dex": "Raydium"},
+        ]
+        with self.assertRaises(ValueError):
+            quote_multi_hop_cycle(WSOL_MINT, 100, two_legs)
+        with self.assertRaises(ValueError):
+            quote_multi_hop_cycle(WSOL_MINT, 100, one_venue)
+
+    def test_multi_hop_cycle_returns_safe_unavailable_if_a_leg_quote_fails(self):
+        legs = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Orca"},
+            {"input_mint": "B", "output_mint": WSOL_MINT, "dex": "Raydium"},
+        ]
+        calls = 0
+        def failing_fetch(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("temporary quote failure")
+            return quote(WSOL_MINT, "A", 100, 200, 190, "Raydium")
+        result = quote_multi_hop_cycle(
+            WSOL_MINT, 100, legs, quote_fetcher=failing_fetch,
+            sleep_fn=lambda _: None, request_interval=0,
+        )
+        self.assertEqual(result["status"], "QUOTE_UNAVAILABLE")
+        self.assertEqual(len(result["legs"]), 1)
+        self.assertFalse(result["transactions_sent"])
 
     def test_same_dex_is_not_cross_dex(self):
         with self.assertRaises(ValueError):
