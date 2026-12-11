@@ -301,7 +301,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
                 "context_slot": 900,
                 "pool": {
                     "token_mint_a_bytes_b64": base64.b64encode(_base58_decode_32(WSOL_MINT)).decode("ascii"),
-                    "token_mint_b_bytes_b64": base64.b64encode(_base58_decode_32("MINT_A")).decode("ascii"),
+                    "token_mint_b_bytes_b64": base64.b64encode(bytes(range(32))).decode("ascii"),
                 },
             }
 
