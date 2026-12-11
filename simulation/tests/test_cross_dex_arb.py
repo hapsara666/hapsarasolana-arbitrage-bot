@@ -7,6 +7,7 @@ from cross_dex_arb import (
     _validate_quote,
     fetch_dex_quote,
     scan_cross_dex_pair,
+    optimize_input_sizes,
     WSOL_MINT,
 )
 
@@ -91,6 +92,48 @@ class CrossDexArbitrageTests(unittest.TestCase):
             quote_decimals=9,
         )
         self.assertEqual(model.total_quote_raw(), 1)
+
+    def test_input_size_optimizer_selects_highest_net_profit_from_tested_grid(self):
+        seen = []
+        def evaluator(amount):
+            seen.append(amount)
+            # Profit rises then falls as simulated price impact increases.
+            profit = {100: 2, 200: 9, 300: 5}[amount]
+            return [{
+                "status": "NET_POSITIVE_AFTER_ESTIMATED_COSTS" if profit > 0 else "NO_NET_EDGE",
+                "net_profit_quote_raw": profit,
+                "net_profit_quote": str(profit),
+                "simulation_only": True,
+                "transactions_sent": False,
+            }]
+        result = optimize_input_sizes(100, 300, 3, evaluator)
+        self.assertEqual(seen, [100, 200, 300])
+        self.assertEqual(result["status"], "BEST_TESTED_SIZE_FOUND")
+        self.assertEqual(result["best"]["input_amount_raw"], 200)
+        self.assertEqual(result["best"]["net_profit_quote_raw"], 9)
+        self.assertTrue(result["optimization_is_discrete"])
+        self.assertFalse(result["transactions_sent"])
+
+    def test_input_size_optimizer_ignores_unavailable_quotes(self):
+        result = optimize_input_sizes(
+            100, 200, 2,
+            lambda amount: [{"status": "QUOTE_UNAVAILABLE", "message": "rate limited"}],
+        )
+        self.assertEqual(result["status"], "NO_VALID_QUOTES")
+        self.assertIsNone(result["best"])
+
+    def test_input_size_optimizer_rejects_unsafe_ranges_and_step_counts(self):
+        evaluator = lambda amount: []
+        for args in ((0, 100, 3, evaluator), (200, 100, 3, evaluator),
+                     (100, 200, 1, evaluator), (100, 200, 16, evaluator)):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    optimize_input_sizes(*args)
+
+    def test_input_size_optimizer_deduplicates_integer_grid_points(self):
+        result = optimize_input_sizes(100, 101, 5, lambda amount: [])
+        self.assertEqual(result["tested_input_amounts_raw"], [100, 101])
+        self.assertEqual(len(result["samples"]), 2)
 
     def test_same_dex_is_not_cross_dex(self):
         with self.assertRaises(ValueError):
