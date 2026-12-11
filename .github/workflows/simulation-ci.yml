@@ -1,0 +1,58 @@
+name: Simulation CI
+
+on:
+  push:
+    branches:
+      - safe-simulation-withdrawal-prep
+  pull_request:
+    branches:
+      - safe-simulation-withdrawal-prep
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulation-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Python simulation tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install simulation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f simulation/requirements-websocket.txt ]; then
+            python -m pip install -r simulation/requirements-websocket.txt
+          fi
+      - name: Run full Python test suite
+        env:
+          PYTHONPATH: simulation
+        run: python -m unittest discover -s simulation/tests -v
+
+  orca-rust-tests:
+    name: Orca quote core Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: simulation/orca_quote_core
+      - name: Run locked Rust tests
+        working-directory: simulation/orca_quote_core
+        run: cargo test --locked
+      - name: Check Rust build
+        working-directory: simulation/orca_quote_core
+        run: cargo check --locked
