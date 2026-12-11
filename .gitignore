@@ -96,3 +96,12 @@ Thumbs.db
 
 
 
+
+# Python runtime artifacts
+__pycache__/
+*.py[cod]
+*.log
+simulation/websocket-log.txt
+
+# Rust build artifacts
+simulation/orca_quote_core/target/

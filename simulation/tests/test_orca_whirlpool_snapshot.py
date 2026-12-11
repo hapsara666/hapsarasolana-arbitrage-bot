@@ -16,6 +16,7 @@ from orca_whirlpool_snapshot import (
     decode_oracle_account,
     decode_orca_snapshot,
     _create_program_address,
+    _find_orca_pda,
     _base58_decode_32,
     _validate_whirlpool_pda,
 )
@@ -140,6 +141,117 @@ def canonical_pool_fixture():
 
 
 class OrcaWhirlpoolSnapshotTests(unittest.TestCase):
+
+    def test_validate_pdas_accepts_canonical_orca_addresses(self):
+        pool, pool_raw, pool_key = canonical_pool_fixture()
+        tick = addr(_find_orca_pda((
+            b"tick_array", pool_key, b"0",
+        )))
+        oracle = addr(_find_orca_pda((
+            b"oracle", pool_key,
+        )))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": tick, "exists": True,
+             "account": account(make_tick_array(pool_key, start=0))},
+            {"address": oracle, "exists": True,
+             "account": account(make_oracle(pool_key))},
+        ]}
+
+        result = decode_orca_snapshot(
+            snap, pool, [tick],
+            oracle_address=oracle,
+            tick_array_start_indexes=[0],
+            validate_pdas=True,
+        )
+        self.assertEqual(result["pool_address"], pool)
+        self.assertIsNotNone(result["oracle"])
+        self.assertTrue(result["tick_arrays"][0]["account_exists"])
+
+    def test_validate_pdas_rejects_forged_existing_tick_array(self):
+        pool, pool_raw, pool_key = canonical_pool_fixture()
+        forged_tick = addr(key32(88))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": forged_tick, "exists": True,
+             "account": account(make_tick_array(pool_key, start=0))},
+        ]}
+
+        with self.assertRaisesRegex(ValueError, "canonical PDA"):
+            decode_orca_snapshot(
+                snap, pool, [forged_tick],
+                tick_array_start_indexes=[0],
+                validate_pdas=True,
+            )
+
+    def test_validate_pdas_rejects_forged_oracle(self):
+        pool, pool_raw, pool_key = canonical_pool_fixture()
+        tick = addr(_find_orca_pda((
+            b"tick_array", pool_key, b"0",
+        )))
+        forged_oracle = addr(key32(89))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": tick, "exists": True,
+             "account": account(make_tick_array(pool_key, start=0))},
+            {"address": forged_oracle, "exists": True,
+             "account": account(make_oracle(pool_key))},
+        ]}
+
+        with self.assertRaisesRegex(ValueError, "canonical PDA"):
+            decode_orca_snapshot(
+                snap, pool, [tick],
+                oracle_address=forged_oracle,
+                tick_array_start_indexes=[0],
+                validate_pdas=True,
+            )
+
+    def test_validate_pdas_accepts_canonical_missing_noncurrent_array(self):
+        pool, pool_raw, pool_key = canonical_pool_fixture()
+        current = addr(_find_orca_pda((
+            b"tick_array", pool_key, b"0",
+        )))
+        missing = addr(_find_orca_pda((
+            b"tick_array", pool_key, b"5632",
+        )))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": current, "exists": True,
+             "account": account(make_tick_array(pool_key, start=0))},
+            {"address": missing, "exists": False, "account": None},
+        ]}
+
+        result = decode_orca_snapshot(
+            snap, pool, [current, missing],
+            tick_array_start_indexes=[0, 5632],
+            validate_pdas=True,
+        )
+        self.assertTrue(result["tick_arrays"][0]["account_exists"])
+        self.assertFalse(result["tick_arrays"][1]["account_exists"])
+        self.assertFalse(any(
+            tick["initialized"] for tick in result["tick_arrays"][1]["ticks"]
+        ))
+
+    def test_validate_pdas_rejects_forged_missing_noncurrent_array(self):
+        pool, pool_raw, pool_key = canonical_pool_fixture()
+        current = addr(_find_orca_pda((
+            b"tick_array", pool_key, b"0",
+        )))
+        forged_missing = addr(key32(90))
+        snap = {"context_slot": 500, "accounts": [
+            {"address": pool, "exists": True, "account": account(pool_raw)},
+            {"address": current, "exists": True,
+             "account": account(make_tick_array(pool_key, start=0))},
+            {"address": forged_missing, "exists": False, "account": None},
+        ]}
+
+        with self.assertRaisesRegex(ValueError, "canonical PDA"):
+            decode_orca_snapshot(
+                snap, pool, [current, forged_missing],
+                tick_array_start_indexes=[0, 5632],
+                validate_pdas=True,
+            )
+
     def test_decodes_classic_spl_mint(self):
         result = decode_classic_spl_mint_account(
             account(make_mint(decimals=9), SPL_TOKEN_PROGRAM_ID)

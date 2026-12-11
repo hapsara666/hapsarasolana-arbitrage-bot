@@ -242,6 +242,7 @@ def decode_orca_snapshot(
     mint_b_address: str | None = None,
     validate_vaults: bool = False,
     tick_array_start_indexes: Iterable[int] | None = None,
+    validate_pdas: bool = False,
 ) -> dict[str, Any]:
     """Decode and cross-link Orca accounts from one coherent RPC snapshot.
 
@@ -307,8 +308,10 @@ def decode_orca_snapshot(
         mint_accounts.append(decode_classic_spl_mint_account(mint_account))
 
     pool = decode_whirlpool_account(_decode_account_data(pool_account))
-    if validate_vaults:
+    if validate_pdas or validate_vaults:
         _validate_whirlpool_pda(pool_address, pool)
+    if validate_pdas and oracle_address is not None:
+        _validate_orca_oracle_pda(oracle_address, pool_address)
     vault_a_address = _address_from_key_b64(pool["token_vault_a_bytes_b64"])
     vault_b_address = _address_from_key_b64(pool["token_vault_b_bytes_b64"])
     if vault_a_address == vault_b_address or vault_a_address in addresses or vault_b_address in addresses:
@@ -354,6 +357,10 @@ def decode_orca_snapshot(
             if starts_hint is None:
                 raise ValueError("Missing tick arrays require their exact derived start indexes")
             start_tick_index = starts_hint[index]
+            if validate_pdas:
+                _validate_orca_tick_array_pda(
+                    address, pool_address, start_tick_index,
+                )
             if start_tick_index == current_start:
                 raise ValueError("Current Whirlpool tick array does not exist")
             ticks = [{
@@ -377,6 +384,10 @@ def decode_orca_snapshot(
             raise ValueError("Tick array references a different Whirlpool pool")
         if starts_hint is not None and decoded["start_tick_index"] != starts_hint[index]:
             raise ValueError("Tick-array PDA account has an unexpected start index")
+        if validate_pdas:
+            _validate_orca_tick_array_pda(
+                address, pool_address, decoded["start_tick_index"],
+            )
         decoded["account_exists"] = True
         tick_arrays.append(decoded)
 
@@ -458,6 +469,38 @@ def _create_program_address(seeds: tuple[bytes, ...], program_id: bytes) -> byte
         raise ValueError("Derived PDA candidate lies on the ed25519 curve")
     return digest
 
+
+
+def _find_orca_pda(seeds: tuple[bytes, ...]) -> bytes:
+    """Derive the canonical Orca PDA using Solana's descending bump search."""
+    program_id = _base58_decode_32(ORCA_WHIRLPOOL_PROGRAM_ID)
+    for bump in range(255, -1, -1):
+        try:
+            return _create_program_address(seeds + (bytes((bump,)),), program_id)
+        except ValueError:
+            continue
+    raise ValueError("Unable to derive canonical Orca PDA")
+
+
+def _validate_orca_tick_array_pda(
+    address: str, pool_address: str, start_tick_index: int,
+) -> None:
+    expected = _find_orca_pda((
+        b"tick_array",
+        _base58_decode_32(pool_address),
+        str(start_tick_index).encode("utf-8"),
+    ))
+    if _base58_decode_32(address) != expected:
+        raise ValueError("Tick-array address does not match its canonical PDA")
+
+
+def _validate_orca_oracle_pda(address: str, pool_address: str) -> None:
+    expected = _find_orca_pda((
+        b"oracle",
+        _base58_decode_32(pool_address),
+    ))
+    if _base58_decode_32(address) != expected:
+        raise ValueError("Oracle address does not match its canonical PDA")
 
 def _validate_whirlpool_pda(pool_address: str, pool: dict[str, Any]) -> None:
     """Verify the pool address from Orca's documented Whirlpool seeds and bump."""

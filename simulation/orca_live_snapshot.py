@@ -159,6 +159,7 @@ def fetch_orca_whirlpool_snapshot(
         mint_b_address=mint_b,
         validate_vaults=True,
         tick_array_start_indexes=tick_array_starts,
+        validate_pdas=True,
     )
     decoded["status"] = "ORCA_SAME_SLOT_SNAPSHOT_VALIDATED"
     decoded["snapshot_account_count"] = len(addresses)
