@@ -245,6 +245,20 @@ class CrossDexArbitrageTests(unittest.TestCase):
         ]
         self.assertEqual(enumerate_multi_hop_cycles(WSOL_MINT, edges), [])
 
+    def test_cycle_enumerator_validates_expansion_budget(self):
+        with self.assertRaises(ValueError):
+            enumerate_multi_hop_cycles(WSOL_MINT, [], max_expansions=0)
+        with self.assertRaises(ValueError):
+            enumerate_multi_hop_cycles(WSOL_MINT, [], max_expansions=1_000_001)
+        edges = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Orca"},
+            {"input_mint": "B", "output_mint": WSOL_MINT, "dex": "Raydium"},
+        ]
+        self.assertEqual(
+            enumerate_multi_hop_cycles(WSOL_MINT, edges, max_expansions=1), []
+        )
+
     def test_cycle_enumerator_respects_leg_and_result_limits(self):
         edges = [
             {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
