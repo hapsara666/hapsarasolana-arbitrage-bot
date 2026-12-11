@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
-from cross_dex_arb import CostModel, fetch_dex_labels, scan_cross_dex_pair, _to_raw, WSOL_MINT
+from cross_dex_arb import (CostModel, fetch_dex_labels, scan_cross_dex_pair, _to_raw, WSOL_MINT, quote_multi_hop_cycle, enumerate_multi_hop_cycles)
 from local_quote_engine import quote_exact_in
 from raydium_cpmm_snapshot import fetch_raydium_cpmm_snapshot, to_raydium_cpmm_quote_snapshot
 from raydium_amm_v4_snapshot import (
@@ -138,6 +138,56 @@ def build_candidate_pairs(pools, quote_mint: str, dex_map: dict[str, str]):
     return candidates, sorted(unmapped)
 
 
+
+def build_multi_hop_candidates(pools, quote_mint: str, dex_map: dict[str, str],
+                               decimals_by_mint: dict[str, int],
+                               min_token_decimals: int = 6,
+                               max_token_decimals: int = 9,
+                               min_legs: int = 3, max_legs: int = 5,
+                               max_cycles: int = 100):
+    """Build bounded WSOL-closed cycles from discovered pool metadata.
+
+    Each discovered pool contributes two directed quote candidates. Token
+    decimals and exact Jupiter DEX labels are required before an edge is used.
+    """
+    edges = []
+    unmapped = set()
+    for pool in pools:
+        mint_a = str(getattr(pool, "base_mint", "") or "")
+        mint_b = str(getattr(pool, "quote_mint", "") or "")
+        if not mint_a or not mint_b or mint_a == mint_b:
+            continue
+        dex_id = str(getattr(pool, "dex_id", "") or "").strip()
+        dex_name = str(getattr(pool, "dex", "") or "").strip()
+        label = dex_map.get(dex_id.casefold()) or dex_map.get(dex_name.casefold())
+        if not label:
+            unmapped.add(f"{dex_id} ({dex_name})" if dex_name else dex_id or "unknown")
+            continue
+        decimals_a = 9 if mint_a == quote_mint else decimals_by_mint.get(mint_a)
+        decimals_b = 9 if mint_b == quote_mint else decimals_by_mint.get(mint_b)
+        if not isinstance(decimals_a, int) or isinstance(decimals_a, bool):
+            continue
+        if not isinstance(decimals_b, int) or isinstance(decimals_b, bool):
+            continue
+        if not min_token_decimals <= decimals_a <= max_token_decimals:
+            continue
+        if not min_token_decimals <= decimals_b <= max_token_decimals:
+            continue
+        common = {
+            "dex": label,
+            "dex_id": dex_id or dex_name,
+            "pool_address": str(getattr(pool, "address", "") or ""),
+            "pair": str(getattr(pool, "pair", "") or ""),
+        }
+        edges.append({"input_mint": mint_a, "output_mint": mint_b, **common})
+        edges.append({"input_mint": mint_b, "output_mint": mint_a, **common})
+    cycles = enumerate_multi_hop_cycles(
+        quote_mint, edges, min_legs=min_legs,
+        max_legs=max_legs, max_cycles=max_cycles,
+    )
+    return cycles, sorted(unmapped)
+
+
 def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   dex_map: dict[str, str], min_tvl_usd: float = 200,
                   max_age_seconds: float = 900, max_pairs: int = 5,
@@ -155,9 +205,16 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   estimate_priority_fees: bool = False,
                   priority_fee_fetcher=fetch_recent_prioritization_fees,
                   priority_fee_compute_units: int = 200_000,
-                  priority_fee_percentile: int = 75):
+                  priority_fee_percentile: int = 75,
+                  max_multi_hop_cycles: int = 0,
+                  multi_hop_max_legs: int = 5,
+                  multi_hop_quote_scanner=quote_multi_hop_cycle):
     if max_pairs < 1:
         raise ValueError("max_pairs must be at least 1")
+    if not isinstance(max_multi_hop_cycles, int) or isinstance(max_multi_hop_cycles, bool) or not 0 <= max_multi_hop_cycles <= 100:
+        raise ValueError("max_multi_hop_cycles must be between 0 and 100")
+    if not isinstance(multi_hop_max_legs, int) or isinstance(multi_hop_max_legs, bool) or not 3 <= multi_hop_max_legs <= 8:
+        raise ValueError("multi_hop_max_legs must be between 3 and 8")
     if not (0 <= min_token_decimals <= max_token_decimals <= 18):
         raise ValueError("token decimal range must satisfy 0 <= min <= max <= 18")
     if request_interval < 1.0:
@@ -187,8 +244,15 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
             payload.get("data", []), payload.get("included", []),
             min_tvl_usd=min_tvl_usd, max_age_seconds=max_age_seconds,
         )
-    base_mints = sorted({str(pool.base_mint) for pool in pools if getattr(pool, "base_mint", "")})
-    decimals_by_mint = token_decimals_fetcher(base_mints) if base_mints else {}
+    token_mints = sorted({
+        str(mint)
+        for pool in pools
+        for mint in (getattr(pool, "base_mint", ""), getattr(pool, "quote_mint", ""))
+        if mint and str(mint) != quote_mint
+    })
+    decimals_by_mint = token_decimals_fetcher(token_mints) if token_mints else {}
+    if quote_mint == WSOL_MINT:
+        decimals_by_mint.setdefault(quote_mint, 9)
     if not isinstance(decimals_by_mint, dict):
         raise RuntimeError("Token-decimal lookup returned an unexpected response")
     decimal_counts: dict[int, int] = defaultdict(int)
@@ -207,6 +271,13 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         decimal_eligible_pools.append(pool)
     pools = decimal_eligible_pools
     candidates, unmapped = build_candidate_pairs(pools, quote_mint, dex_map)
+    multi_hop_candidates, multi_hop_unmapped = build_multi_hop_candidates(
+        pools, quote_mint, dex_map, decimals_by_mint,
+        min_token_decimals=min_token_decimals,
+        max_token_decimals=max_token_decimals,
+        max_legs=multi_hop_max_legs,
+        max_cycles=max(1, max_multi_hop_cycles) if max_multi_hop_cycles else 100,
+    )
 
     dex_counts: dict[str, int] = {}
     quote_counts: dict[str, int] = {}
@@ -284,6 +355,7 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
     amount_raw = _to_raw(amount, quote_decimals)
     model = CostModel(quote_decimals=9)
     reports = []
+    multi_hop_reports = []
     selected_candidates = candidates[:max_pairs]
     priority_fee_estimates = {}
     if estimate_priority_fees:
@@ -530,7 +602,27 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
             })
         if candidate is not candidates[min(len(candidates), max_pairs) - 1] and request_interval > 0:
             time.sleep(request_interval)
+    if max_multi_hop_cycles:
+        for cycle in multi_hop_candidates[:max_multi_hop_cycles]:
+            result = multi_hop_quote_scanner(
+                quote_mint, amount_raw, cycle,
+                slippage_bps=slippage_bps, cost_model=model,
+                request_interval=request_interval,
+                quote_window_seconds=quote_window_seconds,
+            )
+            multi_hop_reports.append({
+                **result,
+                "pool_addresses": [leg.get("pool_address") for leg in cycle],
+                "dex_ids": [leg.get("dex_id") for leg in cycle],
+                "pair_labels": [leg.get("pair") for leg in cycle],
+                "transactions_sent": False,
+                "simulation_only": True,
+            })
     reports.sort(key=lambda item: (
+        item.get("status") != "NET_POSITIVE_AFTER_ESTIMATED_COSTS",
+        -int(item.get("net_profit_quote_raw", 0)),
+    ))
+    multi_hop_reports.sort(key=lambda item: (
         item.get("status") != "NET_POSITIVE_AFTER_ESTIMATED_COSTS",
         -int(item.get("net_profit_quote_raw", 0)),
     ))
@@ -541,6 +633,10 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
         "max_token_decimals": max_token_decimals,
         "candidate_pair_count": len(candidates),
         "scanned_pair_count": min(len(candidates), max_pairs),
+        "multi_hop_candidate_count": len(multi_hop_candidates),
+        "multi_hop_scanned_count": len(multi_hop_reports),
+        "multi_hop_reports": multi_hop_reports,
+        "multi_hop_unmapped_dex_ids": multi_hop_unmapped,
         "unmapped_dex_ids": unmapped,
         "source_counts": payload.get("source_counts", {}),
         "source_errors": payload.get("source_errors", {}),
@@ -634,6 +730,10 @@ def main():
     parser.add_argument("--min-tvl", type=float, default=200)
     parser.add_argument("--max-age-minutes", type=float, default=15)
     parser.add_argument("--max-pairs", type=int, default=5)
+    parser.add_argument("--max-multi-hop-cycles", type=int, default=0,
+                        help="Opt in to quote up to this many WSOL-closed 3+ leg cycles (0 disables)")
+    parser.add_argument("--multi-hop-max-legs", type=int, default=5,
+                        help="Maximum swaps per multi-hop cycle (3-8)")
     parser.add_argument("--slippage-bps", type=int, default=50)
     parser.add_argument("--request-interval", type=float, default=1.1)
     parser.add_argument("--quote-window-seconds", type=float, default=20)
@@ -667,6 +767,8 @@ def main():
             estimate_priority_fees=args.estimate_priority_fees,
             priority_fee_compute_units=args.priority_fee_compute_units,
             priority_fee_percentile=args.priority_fee_percentile,
+            max_multi_hop_cycles=args.max_multi_hop_cycles,
+            multi_hop_max_legs=args.multi_hop_max_legs,
         )
     except (ValueError, RuntimeError) as exc:
         parser.error(str(exc))
@@ -736,6 +838,14 @@ def main():
         print("Shared base mints blocked by same Jupiter label: none")
     print(f"Potential cross-DEX token/venue pairs: {result['candidate_pair_count']}")
     print(f"Pairs quoted: {result['scanned_pair_count']} (limit {args.max_pairs})")
+    print(f"Potential multi-hop cycles: {result['multi_hop_candidate_count']}")
+    print(f"Multi-hop cycles quoted: {result['multi_hop_scanned_count']} (limit {args.max_multi_hop_cycles})")
+    for item in result["multi_hop_reports"]:
+        print(f"  MULTI-HOP {item['status']} | {item.get('route', ' -> '.join(item.get('dex_sequence', [])))}")
+        if item.get("message"):
+            print("    Reason:", item["message"])
+        elif item.get("net_profit_quote") is not None:
+            print("    Conservative net estimate:", item["net_profit_quote"], "SOL")
     if result["unmapped_dex_ids"]:
         print("DEX IDs without explicit mapping:", ", ".join(result["unmapped_dex_ids"]))
     if result.get("raydium_cpmm_local_quotes"):
