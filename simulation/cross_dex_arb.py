@@ -247,7 +247,8 @@ def scan_cross_dex_pair(quote_mint: str, base_mint: str, input_amount: int,
 
 def enumerate_multi_hop_cycles(quote_mint: str, edges: list[dict],
                                 min_legs: int = 3, max_legs: int = 5,
-                                max_cycles: int = 100) -> list[list[dict]]:
+                                max_cycles: int = 100,
+                                max_expansions: int = 50000) -> list[list[dict]]:
     """Enumerate bounded simple directed cycles that start/end at quote_mint.
 
     Edges are metadata only. Callers should add both directions for pools that
@@ -263,6 +264,8 @@ def enumerate_multi_hop_cycles(quote_mint: str, edges: list[dict],
         raise ValueError("max_legs must be >= min_legs and <= 8")
     if not isinstance(max_cycles, int) or isinstance(max_cycles, bool) or not 1 <= max_cycles <= 1000:
         raise ValueError("max_cycles must be between 1 and 1000")
+    if not isinstance(max_expansions, int) or isinstance(max_expansions, bool) or not 1 <= max_expansions <= 1_000_000:
+        raise ValueError("max_expansions must be between 1 and 1000000")
 
     adjacency: dict[str, list[dict]] = {}
     seen_edges = set()
@@ -290,13 +293,18 @@ def enumerate_multi_hop_cycles(quote_mint: str, edges: list[dict],
 
     cycles = []
     cycle_keys = set()
+    expansions = 0
 
     def walk(current: str, visited: set[str], path: list[dict], venues: set[str]):
-        if len(cycles) >= max_cycles:
+        nonlocal expansions
+        if len(cycles) >= max_cycles or expansions >= max_expansions:
             return
         if len(path) >= max_legs:
             return
         for edge in adjacency.get(current, []):
+            if expansions >= max_expansions:
+                return
+            expansions += 1
             target = edge["output_mint"]
             next_path = path + [edge]
             next_venues = venues | {edge["dex"].casefold()}
