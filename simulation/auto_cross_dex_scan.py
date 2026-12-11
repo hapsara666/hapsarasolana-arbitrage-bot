@@ -428,8 +428,15 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                         pool.address,
                         expected_mints=(pool.base_mint, pool.quote_mint),
                     )
-                    if not isinstance(verification, dict):
-                        raise ValueError("Orca snapshot adapter returned an invalid result")
+                    if (not isinstance(verification, dict)
+                            or verification.get("status") != "ORCA_SAME_SLOT_SNAPSHOT_VALIDATED"
+                            or verification.get("simulation_only") is not True
+                            or verification.get("transactions_sent") is not False
+                            or verification.get("quote_eligible") is not False):
+                        raise ValueError("Orca snapshot is not a validated simulation-only snapshot")
+                    context_slot = verification.get("context_slot")
+                    if not isinstance(context_slot, int) or isinstance(context_slot, bool) or context_slot < 1:
+                        raise ValueError("Orca snapshot context slot is invalid")
                     pool_state = verification.get("pool")
                     if not isinstance(pool_state, dict):
                         raise ValueError("Orca snapshot is missing decoded Whirlpool state")
@@ -442,12 +449,19 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                     else:
                         raise ValueError("Orca pool does not contain the WSOL quote mint")
                     current_slot = orca_current_slot_fetcher()
+                    if (not isinstance(current_slot, int) or isinstance(current_slot, bool)
+                            or current_slot < context_slot):
+                        raise ValueError("Current slot is invalid or behind the Orca snapshot")
                     quote = orca_quote_runner(
                         verification, amount_raw, specified_token_a, slippage_bps,
                         int(time.time()), current_slot,
                     )
-                    if not isinstance(quote, dict) or quote.get("status") != "ORCA_CORE_EXACT_IN_QUOTE":
-                        raise ValueError("Orca core did not return a valid exact-in quote")
+                    if (not isinstance(quote, dict)
+                            or quote.get("status") != "ORCA_CORE_EXACT_IN_QUOTE"
+                            or quote.get("quote_eligible") is not False
+                            or quote.get("simulation_only") is not True
+                            or quote.get("transactions_sent") is not False):
+                        raise ValueError("Orca core did not return a simulation-only exact-in quote")
                     orca_local_quotes[pool.address] = {
                         "status": "ORCA_CORE_LOCAL_QUOTE_PREVIEW",
                         "protocol": "orca-whirlpool",
