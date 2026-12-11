@@ -128,6 +128,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
         self.assertEqual(len(captured[0][0][2]), 3)
         self.assertEqual(result["multi_hop_reports"][0]["pool_addresses"], ["P1", "P2", "P3"])
         self.assertFalse(result["multi_hop_reports"][0]["transactions_sent"])
+        self.assertFalse(result["multi_hop_reports"][0]["jupiter_quote_pool_specific"])
 
     def test_validates_jupiter_labels_and_sorts_reports(self):
         resources = []
