@@ -241,6 +241,82 @@ def scan_cross_dex_pair(quote_mint: str, base_mint: str, input_amount: int,
     return results
 
 
+
+def optimize_input_sizes(min_input_amount: int, max_input_amount: int, steps: int, evaluator):
+    """Evaluate a bounded, evenly spaced input-size grid using a caller-supplied quote evaluator.
+
+    The optimizer is deliberately discrete: it reports the best tested size, not a
+    mathematical/global optimum. The evaluator must return the normal list of
+    scan_cross_dex_pair result dictionaries for one raw input amount.
+    """
+    if not isinstance(min_input_amount, int) or isinstance(min_input_amount, bool) or min_input_amount <= 0:
+        raise ValueError("min_input_amount must be a positive integer")
+    if not isinstance(max_input_amount, int) or isinstance(max_input_amount, bool) or max_input_amount < min_input_amount:
+        raise ValueError("max_input_amount must be an integer >= min_input_amount")
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 2 <= steps <= 15:
+        raise ValueError("steps must be between 2 and 15")
+
+    amounts = sorted({
+        min_input_amount + ((max_input_amount - min_input_amount) * index // (steps - 1))
+        for index in range(steps)
+    })
+    samples = []
+    best = None
+    for amount in amounts:
+        results = evaluator(amount)
+        if not isinstance(results, list):
+            raise ValueError("input-size evaluator must return a list of scan result dictionaries")
+        usable = []
+        if optimization is not None:
+        print("INPUT-SIZE OPTIMIZATION: discrete grid search; not a guaranteed global optimum")
+        print("Tested sizes:", ", ".join(_human(value, args.quote_decimals) for value in optimization["tested_input_amounts_raw"]), "SOL")
+        if optimization["best"] is None:
+            print("No valid quotes across tested sizes.")
+        else:
+            best = optimization["best"]
+            print("BEST TESTED INPUT (SOL):", _human(best["input_amount_raw"], args.quote_decimals))
+            print("BEST NET PROFIT (SOL):", best.get("net_profit_quote", _human(best["net_profit_quote_raw"], args.quote_decimals)))
+            print("BEST STATUS:", best["status"])
+        for sample in optimization["samples"]:
+            best_sample = sample["best_result"]
+            print("  size", _human(sample["input_amount_raw"], args.quote_decimals),
+                  "->", "no valid quote" if best_sample is None else
+                  best_sample["status"] + " net=" + _human(best_sample["net_profit_quote_raw"], args.quote_decimals) + " SOL")
+    for result in results:
+            if not isinstance(result, dict):
+                continue
+            profit = result.get("net_profit_quote_raw")
+            if (result.get("status") in {"NET_POSITIVE_AFTER_ESTIMATED_COSTS", "NO_NET_EDGE"}
+                    and isinstance(profit, int) and not isinstance(profit, bool)):
+                usable.append(result)
+        sample_best = max(usable, key=lambda item: item["net_profit_quote_raw"]) if usable else None
+        sample = {
+            "input_amount_raw": amount,
+            "results": results,
+            "best_result": sample_best,
+        }
+        samples.append(sample)
+        if sample_best is not None and (
+            best is None
+            or sample_best["net_profit_quote_raw"] > best["net_profit_quote_raw"]
+            or (sample_best["net_profit_quote_raw"] == best["net_profit_quote_raw"]
+                and amount < best["input_amount_raw"])
+        ):
+            best = {
+                "input_amount_raw": amount,
+                **sample_best,
+            }
+    return {
+        "status": "BEST_TESTED_SIZE_FOUND" if best is not None else "NO_VALID_QUOTES",
+        "best": best,
+        "samples": samples,
+        "tested_input_amounts_raw": amounts,
+        "optimization_is_discrete": True,
+        "simulation_only": True,
+        "transactions_sent": False,
+    }
+
+
 def _decimal_arg(value: str) -> Decimal:
     try:
         result = Decimal(value)
@@ -267,6 +343,9 @@ def main() -> None:
     parser.add_argument("--quote-mint", default=WSOL_MINT, help="Starting/ending token mint (must be wrapped SOL / WSOL)")
     parser.add_argument("--base-mint", help="Intermediate token mint, e.g. wrapped SOL")
     parser.add_argument("--amount", type=_decimal_arg, help="Starting amount in human quote-token units")
+    parser.add_argument("--optimize-min-amount", type=_decimal_arg, help="Enable discrete input-size optimization: minimum SOL amount")
+    parser.add_argument("--optimize-max-amount", type=_decimal_arg, help="Maximum SOL amount for input-size optimization")
+    parser.add_argument("--optimization-steps", type=int, default=5, help="Number of evenly spaced sizes to test (2-15; each size requests both directions)")
     parser.add_argument("--quote-decimals", type=int, default=9, help="WSOL decimals (fixed at 9)")
     parser.add_argument("--dex-a", help="Exact Jupiter DEX label for venue A")
     parser.add_argument("--dex-b", help="Exact Jupiter DEX label for venue B")
@@ -288,7 +367,12 @@ def main() -> None:
             print(f"{label}: {program_id}")
         return
 
-    missing = [name for name in ("base_mint", "amount", "dex_a", "dex_b") if getattr(args, name) is None]
+    optimizing = args.optimize_min_amount is not None or args.optimize_max_amount is not None
+    missing = [name for name in ("base_mint", "dex_a", "dex_b") if getattr(args, name) is None]
+    if optimizing and (args.optimize_min_amount is None or args.optimize_max_amount is None):
+        parser.error("--optimize-min-amount and --optimize-max-amount must be supplied together")
+    if not optimizing and args.amount is None:
+        missing.append("amount")
     if missing:
         parser.error("required unless --list-dexes is used: " + ", ".join("--" + name.replace("_", "-") for name in missing))
 
@@ -299,18 +383,34 @@ def main() -> None:
     if args.slippage_bps < 0 or args.slippage_bps > 5000:
         parser.error("--slippage-bps must be between 0 and 5000")
     try:
-        amount_raw = _to_raw(args.amount, args.quote_decimals)
         model = CostModel(
             network_fee_sol=args.network_fee_sol,
             priority_fee_sol=args.priority_fee_sol,
             safety_buffer_sol=args.safety_buffer_sol,
             quote_decimals=9,
         )
-        results = scan_cross_dex_pair(
-            args.quote_mint, args.base_mint, amount_raw, args.dex_a, args.dex_b,
-            args.slippage_bps, model, request_interval=args.request_interval,
-            quote_window_seconds=args.quote_window_seconds,
-        )
+        if optimizing:
+            if args.optimization_steps < 2 or args.optimization_steps > 15:
+                raise ValueError("--optimization-steps must be between 2 and 15")
+            min_raw = _to_raw(args.optimize_min_amount, args.quote_decimals)
+            max_raw = _to_raw(args.optimize_max_amount, args.quote_decimals)
+            optimization = optimize_input_sizes(
+                min_raw, max_raw, args.optimization_steps,
+                lambda raw: scan_cross_dex_pair(
+                    args.quote_mint, args.base_mint, raw, args.dex_a, args.dex_b,
+                    args.slippage_bps, model, request_interval=args.request_interval,
+                    quote_window_seconds=args.quote_window_seconds,
+                ),
+            )
+            results = []
+        else:
+            amount_raw = _to_raw(args.amount, args.quote_decimals)
+            results = scan_cross_dex_pair(
+                args.quote_mint, args.base_mint, amount_raw, args.dex_a, args.dex_b,
+                args.slippage_bps, model, request_interval=args.request_interval,
+                quote_window_seconds=args.quote_window_seconds,
+            )
+            optimization = None
     except (ValueError, InvalidOperation) as exc:
         parser.error(str(exc))
 
