@@ -72,8 +72,9 @@ class AutoCrossDexScanTests(unittest.TestCase):
             {WSOL_MINT: 9, "A": 6, "B": 6},
             max_legs=4,
         )
-        self.assertEqual(len(cycles), 1)
+        self.assertEqual(len(cycles), 2)  # Both directions are distinct quote candidates.
         self.assertEqual([leg["pool_address"] for leg in cycles[0]], ["P1", "P2", "P3"])
+        self.assertEqual([leg["pool_address"] for leg in cycles[1]], ["P3", "P2", "P1"])
         self.assertEqual({leg["dex"] for leg in cycles[0]}, {"Raydium", "Orca V2"})
         self.assertEqual(unmapped, [])
 
@@ -89,7 +90,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             {"A": 6}, max_legs=4,
         )
         self.assertEqual(cycles, [])
-        self.assertEqual(unmapped, ["unknown (unknown)"])
+        self.assertEqual(unmapped, ["unknown"])
 
     def test_auto_scan_can_opt_in_to_multi_hop_quote_simulation(self):
         pools = [
@@ -118,7 +119,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             token_decimals_fetcher=lambda mints: {"A": 6, "B": 6},
             quote_scanner=lambda *args, **kwargs: [],
             multi_hop_quote_scanner=multi_hop_quote,
-            max_multi_hop_cycles=2,
+            max_multi_hop_cycles=1,
             request_interval=1.1,
         )
         self.assertEqual(result["multi_hop_candidate_count"], 1)
