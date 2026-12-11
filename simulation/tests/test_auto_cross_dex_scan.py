@@ -286,5 +286,91 @@ class AutoCrossDexScanTests(unittest.TestCase):
                 labels_fetcher=lambda: {"program1": "Raydium"})
 
 
+
+    def test_selected_orca_pool_gets_official_core_local_preview_only(self):
+        from orca_whirlpool_snapshot import _key_from_address_bytes
+        snapshot_calls = []
+        quote_calls = []
+
+        def snapshot_fetcher(address, expected_mints):
+            snapshot_calls.append((address, expected_mints))
+            return {
+                "status": "ORCA_SAME_SLOT_SNAPSHOT_VALIDATED",
+                "protocol": "orca_whirlpool",
+                "context_slot": 900,
+                "pool": {
+                    "token_mint_a_bytes_b64": _key_from_address_bytes(WSOL_MINT),
+                    "token_mint_b_bytes_b64": _key_from_address_bytes("MINT_A"),
+                },
+            }
+
+        def quote_runner(snapshot, amount, specified_token_a, slippage, timestamp, current_slot):
+            quote_calls.append((snapshot, amount, specified_token_a, slippage, timestamp, current_slot))
+            return {
+                "status": "ORCA_CORE_EXACT_IN_QUOTE",
+                "estimated_output_raw": 123456,
+                "quote_eligible": False,
+                "simulation_only": True,
+                "transactions_sent": False,
+            }
+
+        result = run_auto_scan(
+            amount=Decimal("0.1"), quote_mint=WSOL_MINT, quote_decimals=9,
+            dex_map={"raydium": "Raydium", "orca": "Orca V2"},
+            pool_fetcher=lambda **kwargs: {
+                "pools": [pool("raydium"), pool("orca")],
+                "source_counts": {}, "source_errors": {},
+            },
+            labels_fetcher=lambda: {"p1": "Raydium", "p2": "Orca V2"},
+            token_decimals_fetcher=lambda mints: {"MINT_A": 6},
+            quote_scanner=lambda *args, **kwargs: [{
+                "status": "NO_NET_EDGE", "net_profit_quote_raw": -1,
+                "route": "Raydium -> Orca",
+            }],
+            orca_snapshot_fetcher=snapshot_fetcher,
+            orca_current_slot_fetcher=lambda: 901,
+            orca_quote_runner=quote_runner,
+        )
+
+        self.assertEqual(snapshot_calls, [("orca_POOL", ("MINT_A", WSOL_MINT))])
+        self.assertEqual(len(quote_calls), 1)
+        self.assertEqual(quote_calls[0][1:3], (100_000_000, True))
+        self.assertEqual(quote_calls[0][5], 901)
+        self.assertEqual(result["orca_local_quote_count"], 1)
+        preview = result["orca_local_quotes"]["orca_POOL"]
+        self.assertEqual(preview["status"], "ORCA_CORE_LOCAL_QUOTE_PREVIEW")
+        self.assertFalse(preview["quote_eligible"])
+        self.assertFalse(preview["profitability_eligible"])
+        self.assertFalse(result["reports"][0]["jupiter_quote_pool_specific"])
+        self.assertEqual(
+            result["reports"][0]["orca_local_quotes"]["orca_POOL"]["status"],
+            "ORCA_CORE_LOCAL_QUOTE_PREVIEW",
+        )
+        self.assertFalse(result["transactions_sent"])
+
+    def test_orca_local_quote_failure_is_reported_without_promoting_profitability(self):
+        result = run_auto_scan(
+            amount=Decimal("0.1"), quote_mint=WSOL_MINT, quote_decimals=9,
+            dex_map={"raydium": "Raydium", "orca": "Orca V2"},
+            pool_fetcher=lambda **kwargs: {
+                "pools": [pool("raydium"), pool("orca")],
+                "source_counts": {}, "source_errors": {},
+            },
+            labels_fetcher=lambda: {"p1": "Raydium", "p2": "Orca V2"},
+            token_decimals_fetcher=lambda mints: {"MINT_A": 6},
+            quote_scanner=lambda *args, **kwargs: [],
+            orca_snapshot_fetcher=lambda *args, **kwargs: (_ for _ in ()).throw(
+                ValueError("synthetic Orca snapshot failure")
+            ),
+            orca_current_slot_fetcher=lambda: 901,
+            orca_quote_runner=lambda *args, **kwargs: {},
+        )
+        self.assertEqual(result["orca_local_quote_unavailable_count"], 1)
+        self.assertEqual(
+            result["orca_local_quotes"]["orca_POOL"]["status"],
+            "ORCA_LOCAL_QUOTE_UNAVAILABLE",
+        )
+        self.assertFalse(result["orca_local_quotes"]["orca_POOL"]["profitability_eligible"])
+
 if __name__ == "__main__":
     unittest.main()
