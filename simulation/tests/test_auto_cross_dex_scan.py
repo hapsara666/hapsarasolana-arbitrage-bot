@@ -299,6 +299,9 @@ class AutoCrossDexScanTests(unittest.TestCase):
                 "status": "ORCA_SAME_SLOT_SNAPSHOT_VALIDATED",
                 "protocol": "orca_whirlpool",
                 "context_slot": 900,
+                "quote_eligible": False,
+                "simulation_only": True,
+                "transactions_sent": False,
                 "pool": {
                     "token_mint_a_bytes_b64": base64.b64encode(_base58_decode_32(WSOL_MINT)).decode("ascii"),
                     "token_mint_b_bytes_b64": base64.b64encode(bytes(range(32))).decode("ascii"),
