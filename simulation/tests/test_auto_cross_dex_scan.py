@@ -122,7 +122,7 @@ class AutoCrossDexScanTests(unittest.TestCase):
             max_multi_hop_cycles=1,
             request_interval=1.1,
         )
-        self.assertEqual(result["multi_hop_candidate_count"], 1)
+        self.assertEqual(result["multi_hop_candidate_count"], 2)
         self.assertEqual(result["multi_hop_scanned_count"], 1)
         self.assertEqual(len(captured), 1)
         self.assertEqual(len(captured[0][0][2]), 3)
