@@ -615,6 +615,11 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                 "pool_addresses": [leg.get("pool_address") for leg in cycle],
                 "dex_ids": [leg.get("dex_id") for leg in cycle],
                 "pair_labels": [leg.get("pair") for leg in cycle],
+                "jupiter_quote_pool_specific": False,
+                "quote_restriction_note": (
+                    "Jupiter quotes are restricted by DEX label, not guaranteed to use "
+                    "the discovered pool addresses listed in this report."
+                ),
                 "transactions_sent": False,
                 "simulation_only": True,
             })
