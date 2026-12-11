@@ -242,47 +242,26 @@ def scan_cross_dex_pair(quote_mint: str, base_mint: str, input_amount: int,
 
 
 
-def optimize_input_sizes(min_input_amount: int, max_input_amount: int, steps: int, evaluator):
-    """Evaluate a bounded, evenly spaced input-size grid using a caller-supplied quote evaluator.
 
-    The optimizer is deliberately discrete: it reports the best tested size, not a
-    mathematical/global optimum. The evaluator must return the normal list of
-    scan_cross_dex_pair result dictionaries for one raw input amount.
-    """
+def optimize_input_sizes(min_input_amount: int, max_input_amount: int, steps: int, evaluator):
+    """Evaluate a bounded, evenly spaced input-size grid; this is not a global optimizer."""
     if not isinstance(min_input_amount, int) or isinstance(min_input_amount, bool) or min_input_amount <= 0:
         raise ValueError("min_input_amount must be a positive integer")
     if not isinstance(max_input_amount, int) or isinstance(max_input_amount, bool) or max_input_amount < min_input_amount:
         raise ValueError("max_input_amount must be an integer >= min_input_amount")
     if not isinstance(steps, int) or isinstance(steps, bool) or not 2 <= steps <= 15:
         raise ValueError("steps must be between 2 and 15")
-
     amounts = sorted({
-        min_input_amount + ((max_input_amount - min_input_amount) * index // (steps - 1))
-        for index in range(steps)
+        min_input_amount + ((max_input_amount - min_input_amount) * i // (steps - 1))
+        for i in range(steps)
     })
-    samples = []
-    best = None
+    samples, best = [], None
     for amount in amounts:
         results = evaluator(amount)
         if not isinstance(results, list):
             raise ValueError("input-size evaluator must return a list of scan result dictionaries")
         usable = []
-        if optimization is not None:
-        print("INPUT-SIZE OPTIMIZATION: discrete grid search; not a guaranteed global optimum")
-        print("Tested sizes:", ", ".join(_human(value, args.quote_decimals) for value in optimization["tested_input_amounts_raw"]), "SOL")
-        if optimization["best"] is None:
-            print("No valid quotes across tested sizes.")
-        else:
-            best = optimization["best"]
-            print("BEST TESTED INPUT (SOL):", _human(best["input_amount_raw"], args.quote_decimals))
-            print("BEST NET PROFIT (SOL):", best.get("net_profit_quote", _human(best["net_profit_quote_raw"], args.quote_decimals)))
-            print("BEST STATUS:", best["status"])
-        for sample in optimization["samples"]:
-            best_sample = sample["best_result"]
-            print("  size", _human(sample["input_amount_raw"], args.quote_decimals),
-                  "->", "no valid quote" if best_sample is None else
-                  best_sample["status"] + " net=" + _human(best_sample["net_profit_quote_raw"], args.quote_decimals) + " SOL")
-    for result in results:
+        for result in results:
             if not isinstance(result, dict):
                 continue
             profit = result.get("net_profit_quote_raw")
@@ -290,22 +269,14 @@ def optimize_input_sizes(min_input_amount: int, max_input_amount: int, steps: in
                     and isinstance(profit, int) and not isinstance(profit, bool)):
                 usable.append(result)
         sample_best = max(usable, key=lambda item: item["net_profit_quote_raw"]) if usable else None
-        sample = {
-            "input_amount_raw": amount,
-            "results": results,
-            "best_result": sample_best,
-        }
-        samples.append(sample)
+        samples.append({"input_amount_raw": amount, "results": results, "best_result": sample_best})
         if sample_best is not None and (
             best is None
             or sample_best["net_profit_quote_raw"] > best["net_profit_quote_raw"]
             or (sample_best["net_profit_quote_raw"] == best["net_profit_quote_raw"]
                 and amount < best["input_amount_raw"])
         ):
-            best = {
-                "input_amount_raw": amount,
-                **sample_best,
-            }
+            best = {"input_amount_raw": amount, **sample_best}
     return {
         "status": "BEST_TESTED_SIZE_FOUND" if best is not None else "NO_VALID_QUOTES",
         "best": best,
@@ -419,6 +390,24 @@ def main() -> None:
     print("Quote token: wrapped SOL (WSOL); all amounts and estimated costs are in SOL")
     print("Quote source: Jupiter DEX-restricted ExactIn quote endpoint")
     print("Both legs use slippage-adjusted minimum outputs; DEX fees are already included in quotes.")
+    if optimization is not None:
+        print("INPUT-SIZE OPTIMIZATION: discrete grid search; not a guaranteed global optimum")
+        print("Tested sizes:", ", ".join(_human(value, args.quote_decimals) for value in optimization["tested_input_amounts_raw"]), "SOL")
+        if optimization["best"] is None:
+            print("No valid quotes across tested sizes.")
+        else:
+            best = optimization["best"]
+            print("BEST TESTED INPUT (SOL):", _human(best["input_amount_raw"], args.quote_decimals))
+            print("BEST NET PROFIT (SOL):", best.get("net_profit_quote", _human(best["net_profit_quote_raw"], args.quote_decimals)))
+            print("BEST STATUS:", best["status"])
+        for sample in optimization["samples"]:
+            best_sample = sample["best_result"]
+            if best_sample is None:
+                print("  size", _human(sample["input_amount_raw"], args.quote_decimals), "-> no valid quote")
+            else:
+                print("  size", _human(sample["input_amount_raw"], args.quote_decimals),
+                      "->", best_sample["status"], "net=",
+                      _human(best_sample["net_profit_quote_raw"], args.quote_decimals), "SOL")
     for result in results:
         print("\n", result["status"], "|", result["route"])
         if result["status"] == "QUOTE_UNAVAILABLE":
