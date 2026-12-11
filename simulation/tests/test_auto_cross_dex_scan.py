@@ -59,6 +59,75 @@ class AutoCrossDexScanTests(unittest.TestCase):
         self.assertEqual(candidates[0]["dex_id_a"], "meteora")
         self.assertEqual(candidates[0]["dex_id_b"], "raydium")
 
+    def test_multi_hop_candidate_builder_constructs_wsol_cycle_from_pool_edges(self):
+        from auto_cross_dex_scan import build_multi_hop_candidates
+        pools = [
+            pool("raydium", base="A", quote=WSOL_MINT, address="P1"),
+            pool("orca", base="B", quote="A", address="P2"),
+            pool("raydium", base="B", quote=WSOL_MINT, address="P3"),
+        ]
+        cycles, unmapped = build_multi_hop_candidates(
+            pools, WSOL_MINT,
+            {"raydium": "Raydium", "orca": "Orca V2"},
+            {WSOL_MINT: 9, "A": 6, "B": 6},
+            max_legs=4,
+        )
+        self.assertEqual(len(cycles), 1)
+        self.assertEqual([leg["pool_address"] for leg in cycles[0]], ["P1", "P2", "P3"])
+        self.assertEqual({leg["dex"] for leg in cycles[0]}, {"Raydium", "Orca V2"})
+        self.assertEqual(unmapped, [])
+
+    def test_multi_hop_candidate_builder_skips_unknown_decimals_and_unmapped_venues(self):
+        from auto_cross_dex_scan import build_multi_hop_candidates
+        pools = [
+            pool("raydium", base="A", quote=WSOL_MINT, address="P1"),
+            pool("orca", base="B", quote="A", address="P2"),
+            pool("unknown", base="B", quote=WSOL_MINT, address="P3"),
+        ]
+        cycles, unmapped = build_multi_hop_candidates(
+            pools, WSOL_MINT, {"raydium": "Raydium", "orca": "Orca V2"},
+            {"A": 6}, max_legs=4,
+        )
+        self.assertEqual(cycles, [])
+        self.assertEqual(unmapped, ["unknown (unknown)"])
+
+    def test_auto_scan_can_opt_in_to_multi_hop_quote_simulation(self):
+        pools = [
+            pool("raydium", base="A", quote=WSOL_MINT, address="P1"),
+            pool("orca", base="B", quote="A", address="P2"),
+            pool("raydium", base="B", quote=WSOL_MINT, address="P3"),
+        ]
+        captured = []
+        def multi_hop_quote(*args, **kwargs):
+            captured.append((args, kwargs))
+            return {
+                "status": "NO_NET_EDGE",
+                "net_profit_quote_raw": -10,
+                "net_profit_quote": "-0.00000001",
+                "route": "WSOL -> A -> B -> WSOL",
+                "transactions_sent": False,
+                "simulation_only": True,
+            }
+        result = run_auto_scan(
+            amount=Decimal("0.1"), quote_mint=WSOL_MINT, quote_decimals=9,
+            dex_map={"raydium": "Raydium", "orca": "Orca V2"},
+            pool_fetcher=lambda **kwargs: {
+                "pools": pools, "source_counts": {}, "source_errors": {},
+            },
+            labels_fetcher=lambda: {"p1": "Raydium", "p2": "Orca V2"},
+            token_decimals_fetcher=lambda mints: {"A": 6, "B": 6},
+            quote_scanner=lambda *args, **kwargs: [],
+            multi_hop_quote_scanner=multi_hop_quote,
+            max_multi_hop_cycles=2,
+            request_interval=1.1,
+        )
+        self.assertEqual(result["multi_hop_candidate_count"], 1)
+        self.assertEqual(result["multi_hop_scanned_count"], 1)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(len(captured[0][0][2]), 3)
+        self.assertEqual(result["multi_hop_reports"][0]["pool_addresses"], ["P1", "P2", "P3"])
+        self.assertFalse(result["multi_hop_reports"][0]["transactions_sent"])
+
     def test_validates_jupiter_labels_and_sorts_reports(self):
         resources = []
         for address, dex_id, price, tvl in [
