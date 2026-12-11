@@ -288,7 +288,8 @@ class AutoCrossDexScanTests(unittest.TestCase):
 
 
     def test_selected_orca_pool_gets_official_core_local_preview_only(self):
-        from orca_whirlpool_snapshot import _key_from_address_bytes
+        import base64
+        from orca_whirlpool_snapshot import _base58_decode_32
         snapshot_calls = []
         quote_calls = []
 
@@ -299,8 +300,8 @@ class AutoCrossDexScanTests(unittest.TestCase):
                 "protocol": "orca_whirlpool",
                 "context_slot": 900,
                 "pool": {
-                    "token_mint_a_bytes_b64": _key_from_address_bytes(WSOL_MINT),
-                    "token_mint_b_bytes_b64": _key_from_address_bytes("MINT_A"),
+                    "token_mint_a_bytes_b64": base64.b64encode(_base58_decode_32(WSOL_MINT)).decode("ascii"),
+                    "token_mint_b_bytes_b64": base64.b64encode(_base58_decode_32("MINT_A")).decode("ascii"),
                 },
             }
 
