@@ -23,6 +23,10 @@ from raydium_amm_v4_snapshot import (
     fetch_raydium_amm_v4_snapshot,
     quote_raydium_amm_v4_exact_in,
 )
+from solana_account_snapshot import fetch_current_slot
+from orca_live_snapshot import fetch_orca_whirlpool_snapshot
+from orca_quote_adapter import run_orca_core_quote
+from orca_whirlpool_snapshot import _address_from_key_b64
 from new_pool_scanner import eligible_pools
 from multi_source_pool_discovery import fetch_multi_source_pools
 from priority_fee_estimator import fetch_recent_prioritization_fees, build_fee_estimate
@@ -145,6 +149,9 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                   token_decimals_fetcher=fetch_mint_decimals,
                   raydium_snapshot_fetcher=None,
                   raydium_amm_v4_snapshot_fetcher=None,
+                  orca_snapshot_fetcher=None,
+                  orca_current_slot_fetcher=None,
+                  orca_quote_runner=None,
                   estimate_priority_fees: bool = False,
                   priority_fee_fetcher=fetch_recent_prioritization_fees,
                   priority_fee_compute_units: int = 200_000,
@@ -392,6 +399,83 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                     "transactions_sent": False,
                 }
 
+    # Orca Whirlpool gets a separate official-core exact-in preview from
+    # its exact pool address and a validated same-slot account snapshot.
+    # This diagnostic is not substituted into Jupiter route profitability.
+    if os.environ.get("SOLANA_RPC_URL"):
+        if orca_snapshot_fetcher is None:
+            orca_snapshot_fetcher = fetch_orca_whirlpool_snapshot
+        if orca_current_slot_fetcher is None:
+            orca_current_slot_fetcher = fetch_current_slot
+        if orca_quote_runner is None:
+            orca_quote_runner = run_orca_core_quote
+    orca_local_quotes = {}
+    if (orca_snapshot_fetcher is not None
+            and orca_current_slot_fetcher is not None
+            and orca_quote_runner is not None):
+        seen_orca_pools = set()
+        for candidate in selected_candidates:
+            for pool in (candidate["pool_a"], candidate["pool_b"]):
+                dex_id = str(getattr(pool, "dex_id", "") or "").casefold()
+                dex_name = str(getattr(pool, "dex", "") or "").casefold()
+                if dex_id != "orca" and dex_name != "orca":
+                    continue
+                if pool.address in seen_orca_pools:
+                    continue
+                seen_orca_pools.add(pool.address)
+                try:
+                    verification = orca_snapshot_fetcher(
+                        pool.address,
+                        expected_mints=(pool.base_mint, pool.quote_mint),
+                    )
+                    if not isinstance(verification, dict):
+                        raise ValueError("Orca snapshot adapter returned an invalid result")
+                    pool_state = verification.get("pool")
+                    if not isinstance(pool_state, dict):
+                        raise ValueError("Orca snapshot is missing decoded Whirlpool state")
+                    mint_a_address = _address_from_key_b64(pool_state["token_mint_a_bytes_b64"])
+                    mint_b_address = _address_from_key_b64(pool_state["token_mint_b_bytes_b64"])
+                    if mint_a_address == WSOL_MINT:
+                        specified_token_a = True
+                    elif mint_b_address == WSOL_MINT:
+                        specified_token_a = False
+                    else:
+                        raise ValueError("Orca pool does not contain the WSOL quote mint")
+                    current_slot = orca_current_slot_fetcher()
+                    quote = orca_quote_runner(
+                        verification, amount_raw, specified_token_a, slippage_bps,
+                        int(time.time()), current_slot,
+                    )
+                    if not isinstance(quote, dict) or quote.get("status") != "ORCA_CORE_EXACT_IN_QUOTE":
+                        raise ValueError("Orca core did not return a valid exact-in quote")
+                    orca_local_quotes[pool.address] = {
+                        "status": "ORCA_CORE_LOCAL_QUOTE_PREVIEW",
+                        "protocol": "orca-whirlpool",
+                        "verification_status": verification.get("status"),
+                        "context_slot": verification.get("context_slot"),
+                        "current_slot": current_slot,
+                        "pool_address": pool.address,
+                        "local_quote": quote,
+                        "quote_eligible": False,
+                        "profitability_eligible": False,
+                        "note": (
+                            "Official-core exact-in preview only; not used as a cross-DEX "
+                            "route quote or profitability signal."
+                        ),
+                        "simulation_only": True,
+                        "transactions_sent": False,
+                    }
+                except Exception as exc:
+                    orca_local_quotes[pool.address] = {
+                        "status": "ORCA_LOCAL_QUOTE_UNAVAILABLE",
+                        "pool_address": pool.address,
+                        "reason": str(exc),
+                        "quote_eligible": False,
+                        "profitability_eligible": False,
+                        "simulation_only": True,
+                        "transactions_sent": False,
+                    }
+
     for candidate in selected_candidates:
         results = quote_scanner(
             quote_mint, candidate["base_mint"], amount_raw,
@@ -419,6 +503,11 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
                     address: raydium_local_quotes[address]
                     for address in (candidate["pool_a"].address, candidate["pool_b"].address)
                     if address in raydium_local_quotes
+                },
+                "orca_local_quotes": {
+                    address: orca_local_quotes[address]
+                    for address in (candidate["pool_a"].address, candidate["pool_b"].address)
+                    if address in orca_local_quotes
                 },
                 "jupiter_quote_pool_specific": False,
                 "priority_fee_estimate": priority_fee_estimates.get((
@@ -473,6 +562,21 @@ def run_auto_scan(*, amount: Decimal, quote_mint: str, quote_decimals: int,
             for item in raydium_local_quotes.values()
         ),
         "raydium_local_quotes": raydium_local_quotes,
+        "orca_local_quote_count": sum(
+            item.get("status") == "ORCA_CORE_LOCAL_QUOTE_PREVIEW"
+            for item in orca_local_quotes.values()
+        ),
+        "orca_local_quote_unavailable_count": sum(
+            item.get("status") == "ORCA_LOCAL_QUOTE_UNAVAILABLE"
+            for item in orca_local_quotes.values()
+        ),
+        "orca_local_quotes": orca_local_quotes,
+        "orca_local_quote_integration_note": (
+            "Orca Whirlpool pools are optionally read from exact pool addresses, "
+            "validated as coherent snapshots, and quoted with the official Orca core. "
+            "These single-pool previews are diagnostics only: they are not used as "
+            "cross-DEX route quotes or profitability signals."
+        ),
         "raydium_local_quote_integration_note": (
             "Selected Raydium pools are tried with the protocol-aware CPMM adapter, then the AMM v4 adapter when configured. "
             "Each successful result is a single-pool exact-in preview tied to the exact pool address and verified snapshot. "
