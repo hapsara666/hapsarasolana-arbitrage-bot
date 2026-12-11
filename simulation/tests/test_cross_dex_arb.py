@@ -9,6 +9,7 @@ from cross_dex_arb import (
     scan_cross_dex_pair,
     optimize_input_sizes,
     quote_multi_hop_cycle,
+    enumerate_multi_hop_cycles,
     WSOL_MINT,
 )
 
@@ -219,6 +220,44 @@ class CrossDexArbitrageTests(unittest.TestCase):
         self.assertEqual(result["status"], "QUOTE_UNAVAILABLE")
         self.assertEqual(len(result["legs"]), 1)
         self.assertFalse(result["transactions_sent"])
+
+    def test_cycle_enumerator_finds_simple_multi_venue_cycles(self):
+        edges = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium", "pool_address": "P1"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Orca V2", "pool_address": "P2"},
+            {"input_mint": "B", "output_mint": WSOL_MINT, "dex": "Raydium", "pool_address": "P3"},
+            {"input_mint": "A", "output_mint": WSOL_MINT, "dex": "Raydium", "pool_address": "P4"},
+        ]
+        cycles = enumerate_multi_hop_cycles(WSOL_MINT, edges, max_legs=4)
+        self.assertEqual(len(cycles), 1)
+        self.assertEqual(
+            [(leg["input_mint"], leg["output_mint"]) for leg in cycles[0]],
+            [(WSOL_MINT, "A"), ("A", "B"), ("B", WSOL_MINT)],
+        )
+        self.assertEqual({leg["dex"] for leg in cycles[0]}, {"Raydium", "Orca V2"})
+
+    def test_cycle_enumerator_ignores_repeated_tokens_and_same_venue_cycles(self):
+        edges = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Raydium"},
+            {"input_mint": "B", "output_mint": WSOL_MINT, "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "A", "dex": "Orca"},
+        ]
+        self.assertEqual(enumerate_multi_hop_cycles(WSOL_MINT, edges), [])
+
+    def test_cycle_enumerator_respects_leg_and_result_limits(self):
+        edges = [
+            {"input_mint": WSOL_MINT, "output_mint": "A", "dex": "Raydium"},
+            {"input_mint": "A", "output_mint": "B", "dex": "Orca"},
+            {"input_mint": "B", "output_mint": WSOL_MINT, "dex": "Raydium"},
+            {"input_mint": WSOL_MINT, "output_mint": "C", "dex": "Raydium"},
+            {"input_mint": "C", "output_mint": "D", "dex": "Orca"},
+            {"input_mint": "D", "output_mint": WSOL_MINT, "dex": "Raydium"},
+        ]
+        self.assertEqual(len(enumerate_multi_hop_cycles(WSOL_MINT, edges, max_cycles=1)), 1)
+        self.assertEqual(len(enumerate_multi_hop_cycles(WSOL_MINT, edges, max_legs=3)), 2)
+        with self.assertRaises(ValueError):
+            enumerate_multi_hop_cycles(WSOL_MINT, edges, max_legs=9)
 
     def test_same_dex_is_not_cross_dex(self):
         with self.assertRaises(ValueError):
