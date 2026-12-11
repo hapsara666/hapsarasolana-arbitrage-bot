@@ -244,6 +244,82 @@ def scan_cross_dex_pair(quote_mint: str, base_mint: str, input_amount: int,
 
 
 
+
+def enumerate_multi_hop_cycles(quote_mint: str, edges: list[dict],
+                                min_legs: int = 3, max_legs: int = 5,
+                                max_cycles: int = 100) -> list[list[dict]]:
+    """Enumerate bounded simple directed cycles that start/end at quote_mint.
+
+    Edges are metadata only. Callers should add both directions for pools that
+    support swaps both ways, and must still obtain fresh quotes for every leg.
+    """
+    if not isinstance(quote_mint, str) or not quote_mint.strip():
+        raise ValueError("quote_mint is required")
+    if not isinstance(edges, list):
+        raise ValueError("edges must be a list")
+    if not isinstance(min_legs, int) or isinstance(min_legs, bool) or min_legs < 3:
+        raise ValueError("min_legs must be an integer >= 3")
+    if not isinstance(max_legs, int) or isinstance(max_legs, bool) or max_legs < min_legs or max_legs > 8:
+        raise ValueError("max_legs must be >= min_legs and <= 8")
+    if not isinstance(max_cycles, int) or isinstance(max_cycles, bool) or not 1 <= max_cycles <= 1000:
+        raise ValueError("max_cycles must be between 1 and 1000")
+
+    adjacency: dict[str, list[dict]] = {}
+    seen_edges = set()
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        source, target, dex = edge.get("input_mint"), edge.get("output_mint"), edge.get("dex")
+        if not all(isinstance(value, str) and value.strip() for value in (source, target, dex)):
+            continue
+        source, target, dex = source.strip(), target.strip(), dex.strip()
+        if source == target:
+            continue
+        identity = (source, target, dex.casefold(), str(edge.get("pool_address") or ""))
+        if identity in seen_edges:
+            continue
+        seen_edges.add(identity)
+        adjacency.setdefault(source, []).append({
+            **edge, "input_mint": source, "output_mint": target, "dex": dex,
+        })
+    for outgoing in adjacency.values():
+        outgoing.sort(key=lambda item: (
+            item["output_mint"], item["dex"].casefold(),
+            str(item.get("pool_address") or ""),
+        ))
+
+    cycles = []
+    cycle_keys = set()
+
+    def walk(current: str, visited: set[str], path: list[dict], venues: set[str]):
+        if len(cycles) >= max_cycles:
+            return
+        if len(path) >= max_legs:
+            return
+        for edge in adjacency.get(current, []):
+            target = edge["output_mint"]
+            next_path = path + [edge]
+            next_venues = venues | {edge["dex"].casefold()}
+            if target == quote_mint:
+                if len(next_path) < min_legs or len(next_venues) < 2:
+                    continue
+                key = tuple(
+                    (leg["input_mint"], leg["output_mint"], leg["dex"].casefold(),
+                     str(leg.get("pool_address") or ""))
+                    for leg in next_path
+                )
+                if key not in cycle_keys:
+                    cycle_keys.add(key)
+                    cycles.append(next_path)
+                if len(cycles) >= max_cycles:
+                    return
+            elif target not in visited and len(next_path) < max_legs:
+                walk(target, visited | {target}, next_path, next_venues)
+
+    walk(quote_mint, {quote_mint}, [], set())
+    return cycles
+
+
 def quote_multi_hop_cycle(quote_mint: str, input_amount: int, legs: list[dict],
                           slippage_bps: int = 50,
                           cost_model: CostModel | None = None,
